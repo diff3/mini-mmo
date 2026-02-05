@@ -1,0 +1,173 @@
+"""Core configuration for game rules and numeric identifiers."""
+
+TILES = {
+    1000: {
+        "name": "ground",
+        "category": "terrain",
+        "walkable": True,
+        "plant_tree": True,
+        "render": {"ascii": "."},
+    },
+    1010: {
+        "name": "grass",
+        "category": "terrain",
+        "walkable": True,
+        "plant_tree": True,
+        "render": {"ascii": "\""},
+    },
+    1100: {
+        "name": "tilled_soil",
+        "category": "soil",
+        "walkable": True,
+        "render": {"ascii": "~"},
+    },
+    1110: {
+        "name": "growing_crop",
+        "category": "crop",
+        "walkable": True,
+        "render": {"ascii": ":"},
+    },
+    1120: {
+        "name": "grown_crop",
+        "category": "crop",
+        "walkable": True,
+        "render": {"ascii": "|"},
+    },
+    1200: {
+        "name": "tree",
+        "category": "tree",
+        "walkable": False,
+        "choppable": True,
+        "render": {"ascii": "T"},
+    },
+    2000: {
+        "name": "water",
+        "category": "water",
+        "walkable": False,
+        "render": {"ascii": "≈"},
+    },
+    2100: {
+        "name": "bridge",
+        "category": "structure",
+        "walkable": True,
+        "render": {"ascii": "="},
+    },
+    3000: {
+        "name": "stone",
+        "category": "rock",
+        "walkable": False,
+        "render": {"ascii": "o"},
+    },
+    3100: {
+        "name": "mountain",
+        "category": "rock",
+        "walkable": False,
+        "render": {"ascii": "^"},
+    },
+    4000: {
+        "name": "wall",
+        "category": "structure",
+        "walkable": False,
+        "render": {"ascii": "#"},
+    },
+    5000: {
+        "name": "chest",
+        "category": "container",
+        "walkable": True,
+        "render": {"ascii": "C"},
+    },
+}
+
+TILE_IDS = {tile["name"]: tile_id for tile_id, tile in TILES.items()}
+
+ITEMS = {
+    5100: {
+        "name": "wheat",
+        "category": "crop",
+        "render": {"ascii": "*"},
+    },
+    5200: {
+        "name": "wood",
+        "category": "material",
+        "render": {"ascii": "w"},
+    },
+}
+
+ITEM_IDS = {item["name"]: item_id for item_id, item in ITEMS.items()}
+
+CONFIG = {
+    "WORLD": {
+        "width": 40,
+        "height": 15,
+        "tiles": TILES,
+        "npc_symbols": {
+            "available": "!",
+            "active": "N",
+            "ready": "?",
+            "done": "N",
+        },
+        "player_symbols": {
+            "idle": "P",
+            "busy": "W",
+        },
+    },
+    "TILE_IDS": TILE_IDS,
+    "ITEMS": ITEMS,
+    "ITEM_IDS": ITEM_IDS,
+    "TIMING": {
+        "tick_hz": 20,
+        "heartbeat_interval_s": 3.0,
+        "action_durations": {
+            "tile": 1,
+            "plant": 1,
+            "harvest": 1,
+            "chop": 2,
+            "plant_tree": 2,
+        },
+        "crop_growth_heartbeats": 3,
+    },
+    "PLAYER": {
+        "colors": ["red", "green", "yellow", "blue", "cyan", "magenta", "white"],
+        "default_color": "white",
+        "move_keys": {
+            "up": ["w", "W", "KEY_UP"],
+            "down": ["s", "S", "KEY_DOWN"],
+            "left": ["a", "A", "KEY_LEFT"],
+            "right": ["d", "D", "KEY_RIGHT"],
+        },
+    },
+    "QUEST": {
+        "id": "wheat_quest",
+        "description": "Bring 1 wheat to the farmer.",
+        "required_item": ITEM_IDS["wheat"],
+        "required_amount": 1,
+        "npc_pos": (2, 2),
+    },
+    "ACTIONS": {
+        "order": ["tile", "plant", "harvest", "chop", "plant_tree"],
+        "menu_keys": {
+            "tile": "1",
+            "plant": "2",
+            "harvest": "3",
+            "chop": "4",
+            "plant_tree": "5",
+        },
+    },
+    "UI": {
+        "keys": {
+            "menu": "M",
+            "interact": "E",
+            "journal": "J",
+            "inventory": "I",
+            "escape": "Esc",
+        },
+        "menu_labels": {
+            "tile": "tile",
+            "plant": "plant seed",
+            "harvest": "harvest",
+            "chop": "chop tree",
+            "plant_tree": "plant tree",
+        },
+        "move_hint": "WASD/arrows to move",
+    },
+}

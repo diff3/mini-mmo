@@ -1,0 +1,30 @@
+"""Client-side data structures for presentation."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List
+
+
+@dataclass
+class PlayerInfo:
+    name: str
+    x: int
+    y: int
+    color: str
+    busy: bool = False
+    quest: str = "available"
+    inventory: Dict[int, int] = field(default_factory=dict)
+
+
+@dataclass
+class ClientState:
+    map_grid: List[List[int]] = field(default_factory=list)
+    players: Dict[str, PlayerInfo] = field(default_factory=dict)
+    chat: List[str] = field(default_factory=list)
+    connected: bool = False
+    logged_in: bool = False
+    local_name: str = ""
+    local_color: str = ""
+    quest_status: str = "available"
+    inventory: Dict[int, int] = field(default_factory=dict)

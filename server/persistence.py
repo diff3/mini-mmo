@@ -1,0 +1,64 @@
+"""Server-side persistence for player records."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Dict, Optional
+
+from core.state import PlayerState
+
+
+def load_player_store(path: Path) -> Dict[str, Dict[str, object]]:
+    if not path.exists():
+        return {}
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_player_store(path: Path, store: Dict[str, Dict[str, object]]) -> None:
+    try:
+        with path.open("w", encoding="utf-8") as handle:
+            json.dump(store, handle)
+    except OSError:
+        return
+
+
+def load_player_record(path: Path, name: str) -> Optional[Dict[str, object]]:
+    record = load_player_store(path).get(name)
+    return record if isinstance(record, dict) else None
+
+
+def coerce_inventory(raw: object) -> Dict[int, int]:
+    # Responsibility change: inventory keys are numeric IDs stored as strings in JSON.
+    if not isinstance(raw, dict):
+        return {}
+    inventory: Dict[int, int] = {}
+    for key, value in raw.items():
+        try:
+            item_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        try:
+            amount = int(value)
+        except (TypeError, ValueError):
+            amount = 0
+        if amount > 0:
+            inventory[item_id] = amount
+    return inventory
+
+
+def save_player_record(path: Path, player: PlayerState) -> None:
+    store = load_player_store(path)
+    store[player.name] = {
+        "color": player.color,
+        "x": player.x,
+        "y": player.y,
+        "inventory": {str(item_id): count for item_id, count in player.inventory.items()},
+        "quests": dict(player.quests),
+    }
+    write_player_store(path, store)

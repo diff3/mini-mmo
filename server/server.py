@@ -82,6 +82,7 @@ class GameServer:
         await writer.drain()
 
     def _allocate_player_id(self) -> int:
+        # Server-scoped IDs let clients refer to players without exposing storage keys.
         player_id = self.next_player_id
         self.next_player_id += 1
         return player_id
@@ -110,6 +111,7 @@ class GameServer:
         if not changes:
             return
         failed = False
+        # Per-session tick and lock preserve ordering on a single client stream.
         async with session.send_lock:
             session.tick += 1
             payload = delta_proto.build_delta(session.tick, changes)
@@ -137,6 +139,7 @@ class GameServer:
 
     async def _send_snapshot(self, session: Session, changes: Optional[List[Dict[str, object]]] = None) -> None:
         failed = False
+        # Snapshots reuse the current tick to let clients resume delta sequencing.
         async with session.send_lock:
             payload = delta_proto.build_snapshot(
                 session.tick,
@@ -153,6 +156,7 @@ class GameServer:
             await self._drop_session(session.writer)
 
     async def _send_definitions(self, session: Session) -> None:
+        # Definitions are sent once per login/resync so deltas can stay compact.
         world = self.definitions.world
         await self._send(
             session.writer,
@@ -400,6 +404,7 @@ class GameServer:
 
                 elif mtype == "RESYNC":
                     if session.player:
+                        # Resync replays static definitions plus a full snapshot.
                         await self._send_definitions(session)
                         await self._send_snapshot(session)
 

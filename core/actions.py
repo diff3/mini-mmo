@@ -27,6 +27,7 @@ ITEM_IDS = CONFIG["ITEM_IDS"]
 ACTIONS_CFG = CONFIG["ACTIONS"]
 
 ACTION_DURATIONS: Dict[str, int] = TIMING_CFG["action_durations"]
+# Use numeric IDs to keep core logic independent of rendering strings.
 CROP_GROWTH = int(TIMING_CFG["crop_growth_heartbeats"])
 WOOD_ITEM_ID = int(ITEM_IDS["wood"])
 WHEAT_ITEM_ID = int(ITEM_IDS["wheat"])
@@ -51,6 +52,7 @@ class ActionCompleteResult:
 
 
 def action_order() -> List[str]:
+    # Preserve config-defined ordering for UI/menu consistency.
     return list(ACTIONS_CFG["order"])
 
 
@@ -121,6 +123,7 @@ def available_actions(
     player: Optional[PlayerState],
     inventory: Dict[int, int],
 ) -> List[str]:
+    # Gate actions via explicit visibility checks to keep menu and rules aligned.
     actions: List[str] = []
     for action in action_order():
         checker = VISIBILITY_CHECKS.get(action)
@@ -140,6 +143,7 @@ def _start_plant(world: WorldState, player: PlayerState) -> ActionStartResult:
     tile_id = get_tile(world, player.x, player.y)
     if tile_id != TILLED_TILE_ID:
         return ActionStartResult(ok=False, message="Must plant on tilled soil")
+    # Mutate immediately so other systems observe the planted crop during the action.
     set_tile(world, player.x, player.y, GROWING_TILE_ID)
     return ActionStartResult(
         ok=True,
@@ -203,6 +207,7 @@ def _complete_plant(world: WorldState, player: PlayerState, result: ActionComple
     tile_id = get_tile(world, ax, ay)
     if tile_id in {GROWING_TILE_ID, TILLED_TILE_ID}:
         extra_growth = max(0, CROP_GROWTH - ACTION_DURATIONS["plant"])
+        # Track remaining growth so crops can mature over heartbeats.
         if extra_growth > 0:
             world.growing_crops[(ax, ay)] = extra_growth
         else:

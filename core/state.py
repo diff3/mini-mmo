@@ -28,6 +28,7 @@ class PlayerState:
 
 @dataclass
 class WorldState:
+    # Store authoritative world data so server logic can mutate without side effects.
     width: int
     height: int
     map_grid: List[List[int]]

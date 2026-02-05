@@ -12,6 +12,7 @@ def has_item(player: PlayerState, item: int, amount: int) -> bool:
 
 
 def add_item(player: PlayerState, item: int, amount: int) -> Optional[int]:
+    # Return None on no-op so callers can avoid emitting redundant inventory deltas.
     if amount <= 0:
         return None
     prev = player.inventory.get(item, 0)
@@ -21,6 +22,7 @@ def add_item(player: PlayerState, item: int, amount: int) -> Optional[int]:
 
 
 def remove_item(player: PlayerState, item: int, amount: int) -> Optional[int]:
+    # Return None on no-op so callers can avoid emitting redundant inventory deltas.
     if amount <= 0:
         return None
     prev = player.inventory.get(item, 0)

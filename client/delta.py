@@ -45,6 +45,7 @@ def coerce_map_grid(raw: object) -> List[List[int]]:
 
 
 def _apply_inventory_set(state: ClientState, player_id: int, items: Dict[int, int]) -> None:
+    # Keep per-player cache and local HUD inventory in sync without extra lookups.
     if player_id in state.players:
         state.players[player_id].inventory = dict(items)
     if state.local_player_id == player_id:
@@ -72,6 +73,7 @@ def _format_chat(sender: str, text: str) -> str:
 
 
 def apply_changes(state: ClientState, changes: List[Dict[str, object]]) -> List[str]:
+    # Apply server-authoritative deltas to the client cache that drives rendering.
     chat_lines: List[str] = []
     for change in changes:
         op = str(change.get("op", "")).upper()
@@ -181,6 +183,7 @@ def apply_snapshot(state: ClientState, payload: Dict[str, object]) -> List[str]:
         state.quest_status = local_player.quest
         state.inventory = dict(local_player.inventory)
     state.logged_in = True
+    # Apply any trailing deltas so the snapshot is immediately consistent with the latest tick.
     changes = payload.get("changes") if isinstance(payload.get("changes"), list) else []
     return apply_changes(state, changes)
 

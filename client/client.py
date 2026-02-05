@@ -103,6 +103,7 @@ async def read_server(
     state: ClientState,
     lock: asyncio.Lock,
 ) -> None:
+    # Track last applied server tick to enforce strict ordering and detect gaps.
     last_tick: Optional[int] = None
     while True:
         line = await reader.readline()
@@ -154,6 +155,7 @@ async def read_server(
 
         if op == OP_DELTA:
             tick = int(msg.get("tick", 0))
+            # If ticks are not sequential, the client may be out of sync, so request a resync.
             if last_tick is not None and tick != last_tick + 1:
                 await send_json(writer, {"type": "RESYNC"})
                 last_tick = None
@@ -199,6 +201,7 @@ async def curses_loop(
         pass
 
     view = AsciiView(stdscr)
+    # These flags gate mutually exclusive UI overlays that control the right-panel content.
     input_mode = False
     chat_input = ""
     menu_open = False
@@ -207,6 +210,7 @@ async def curses_loop(
 
     while True:
         async with lock:
+            # Copy shared state to avoid rendering from mutable data updated by the network task.
             snapshot = ClientState(
                 map_grid=[list(row) for row in state.map_grid],
                 players=dict(state.players),
@@ -301,6 +305,7 @@ async def curses_loop(
         if key == curses.KEY_BACKSPACE:
             key = 127
 
+        # Abstract raw key handling to support rebinding and reuse across client/editor contexts.
         intent = map_key_to_intent(key, UI_KEY_SETS, MOVE_KEYS)
         if not intent:
             continue

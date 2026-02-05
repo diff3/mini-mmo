@@ -17,6 +17,7 @@ def map_key_to_intent(
     ui_key_sets: Dict[str, Set[int]],
     move_key_sets: Dict[str, Set[int]],
 ) -> Optional[InputIntent]:
+    # Translate raw keys into intent objects to keep input bindings decoupled from game logic.
     if key in ui_key_sets["escape"]:
         return InputIntent(type="ESCAPE")
     if key in ui_key_sets["menu"]:

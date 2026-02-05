@@ -29,6 +29,7 @@ def _load_json(path: Path) -> Dict[str, object]:
 
 
 def _validate_world(world: Dict[str, object]) -> None:
+    # Hard-fail early so the server never boots with an inconsistent map layout.
     width = int(world.get("width", 0))
     height = int(world.get("height", 0))
     tiles = world.get("tiles")
@@ -45,6 +46,7 @@ def _validate_world(world: Dict[str, object]) -> None:
 
 
 def _index_defs(raw: object, key: str) -> Dict[int, Dict[str, object]]:
+    # Index by numeric ID to support fast validation and lookup on the server.
     if not isinstance(raw, dict):
         raise ValueError(f"{key}.json must contain a JSON object")
     entries = raw.get(key)
@@ -67,6 +69,7 @@ def _validate_refs(
     quests: Dict[int, Dict[str, object]],
     items: Dict[int, Dict[str, object]],
 ) -> None:
+    # Enforce cross-file referential integrity before any clients connect.
     _validate_world(world)
     if not npcs:
         raise ValueError("npcs.json must define at least one NPC")

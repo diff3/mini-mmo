@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+# Numeric opcodes keep the wire format compact and versionable.
 OP_WORLD_DEF = 1000
 OP_NPC_DEF = 1100
 OP_QUEST_DEF = 1200

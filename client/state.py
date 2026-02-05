@@ -20,6 +20,7 @@ class PlayerInfo:
 
 @dataclass
 class ClientState:
+    # Cached client-side view of server state for rendering without mutation by game logic.
     map_grid: List[List[int]] = field(default_factory=list)
     players: Dict[int, PlayerInfo] = field(default_factory=dict)
     chat: List[str] = field(default_factory=list)

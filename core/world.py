@@ -13,6 +13,7 @@ TILES = CONFIG["TILES"]
 TILE_IDS = CONFIG["TILE_IDS"]
 
 def _extract_properties(tile: Dict[str, object]) -> Dict[str, object]:
+    # Strip render metadata so core rules stay independent of presentation.
     return {key: value for key, value in tile.items() if key not in {"name", "category", "render"}}
 
 
@@ -33,6 +34,7 @@ CHEST_TILE_ID = TILE_IDS["chest"]
 
 
 def build_world() -> WorldState:
+    # Deterministic layout keeps testing and persistence predictable.
     width = int(WORLD_CFG["width"])
     height = int(WORLD_CFG["height"])
     grid = [[GROUND_TILE_ID for _ in range(width)] for _ in range(height)]
@@ -142,6 +144,7 @@ def is_blocked(
 ) -> bool:
     if not is_walkable(world, x, y):
         return True
+    # Reserve the quest NPC tile so interaction happens from adjacency.
     if (x, y) == world.quest_pos:
         return True
     for player in players:

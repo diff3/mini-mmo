@@ -53,6 +53,7 @@ def coerce_inventory(raw: object) -> Dict[int, int]:
 
 
 def coerce_quests(raw: object) -> Dict[int, str]:
+    # Normalize quest IDs from JSON strings to ints for in-memory lookups.
     if not isinstance(raw, dict):
         return {}
     quests: Dict[int, str] = {}
@@ -66,6 +67,7 @@ def coerce_quests(raw: object) -> Dict[int, str]:
 
 
 def save_player_record(path: Path, player: PlayerState) -> None:
+    # Persist with string keys to keep JSON portable and stable across reloads.
     store = load_player_store(path)
     store[player.name] = {
         "color": player.color,

@@ -78,6 +78,7 @@ TILES = {
     },
 }
 
+# Name-to-ID maps keep numeric IDs stable across systems and JSON files.
 TILE_IDS = {tile["name"]: tile_id for tile_id, tile in TILES.items()}
 
 ITEMS = {
@@ -183,4 +184,5 @@ CONFIG = {
 }
 
 CONFIG["ACTION_IDS"] = dict(CONFIG["ACTIONS"]["ids"])
+# Reverse lookup enables compact action IDs on the wire.
 CONFIG["ACTION_NAMES"] = {action_id: name for name, action_id in CONFIG["ACTION_IDS"].items()}

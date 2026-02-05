@@ -24,6 +24,7 @@ def set_quest_state(player: PlayerState, state: str) -> None:
 
 
 def maybe_set_quest_ready(player: PlayerState) -> bool:
+    # Keep readiness derived from inventory to avoid duplicated progress state.
     if get_quest_state(player) != "active":
         return False
     if not has_item(player, QUEST_ITEM, QUEST_AMOUNT):

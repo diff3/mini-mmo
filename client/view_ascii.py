@@ -35,6 +35,7 @@ class ViewState:
 
 
 def _safe_addstr(win: "curses._CursesWindow", y: int, x: int, text: str, attr: int = 0) -> None:
+    # Guard against curses bounds errors to keep rendering resilient on resize.
     height, width = win.getmaxyx()
     if y < 0 or x < 0 or y >= height or x >= width:
         return
@@ -50,6 +51,7 @@ def _safe_addstr(win: "curses._CursesWindow", y: int, x: int, text: str, attr: i
 
 
 def _safe_addch(win: "curses._CursesWindow", y: int, x: int, ch: str, attr: int = 0) -> None:
+    # Guard against curses bounds errors to keep rendering resilient on resize.
     height, width = win.getmaxyx()
     if y < 0 or x < 0 or y >= height or x >= width:
         return
@@ -97,6 +99,7 @@ class AsciiView:
     def render(self, view_state: ViewState) -> None:
         height, width = self.stdscr.getmaxyx()
         map_grid = view_state.map_grid
+        # Use the provided map width but fall back to data-driven width for editor reuse.
         map_width = view_state.map_width or (len(map_grid[0]) if map_grid else 0)
         info_x = map_width + 2
         info_width = max(0, width - info_x)

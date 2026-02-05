@@ -31,8 +31,6 @@ def map_key_to_intent(
         return InputIntent(type="ENTER")
     if key in (8, 127):
         return InputIntent(type="BACKSPACE")
-    if 32 <= key <= 126:
-        return InputIntent(type="CHAR", payload={"ch": chr(key)})
     if key in move_key_sets["up"]:
         return InputIntent(type="MOVE", payload={"dx": 0, "dy": -1})
     if key in move_key_sets["down"]:
@@ -41,4 +39,7 @@ def map_key_to_intent(
         return InputIntent(type="MOVE", payload={"dx": -1, "dy": 0})
     if key in move_key_sets["right"]:
         return InputIntent(type="MOVE", payload={"dx": 1, "dy": 0})
+    # Bug fix: evaluate movement keys before generic character input to allow WASD.
+    if 32 <= key <= 126:
+        return InputIntent(type="CHAR", payload={"ch": chr(key)})
     return None

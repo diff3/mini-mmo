@@ -95,6 +95,17 @@ def build_world() -> WorldState:
     )
 
 
+def build_world_from_map(map_grid: List[List[int]], quest_pos: Tuple[int, int]) -> WorldState:
+    height = len(map_grid)
+    width = len(map_grid[0]) if height else 0
+    return WorldState(
+        width=width,
+        height=height,
+        map_grid=map_grid,
+        quest_pos=quest_pos,
+    )
+
+
 def get_tile(world: WorldState, x: int, y: int) -> int:
     return world.map_grid[y][x]
 

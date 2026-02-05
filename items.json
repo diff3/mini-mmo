@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "id": 5100,
+      "name": "wheat",
+      "category": "crop"
+    },
+    {
+      "id": 5200,
+      "name": "wood",
+      "category": "material"
+    }
+  ]
+}

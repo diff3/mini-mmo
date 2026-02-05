@@ -23,7 +23,7 @@ class PlayerState:
     action_remaining: int = 0
     action_pos: Optional[Tuple[int, int]] = None
     inventory: Dict[int, int] = field(default_factory=dict)
-    quests: Dict[str, str] = field(default_factory=dict)
+    quests: Dict[int, str] = field(default_factory=dict)
 
 
 @dataclass

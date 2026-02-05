@@ -4,20 +4,18 @@ from __future__ import annotations
 
 import curses
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from core.config import CONFIG
 from client.state import PlayerInfo
 
 WORLD_CFG = CONFIG["WORLD"]
 PLAYER_CFG = CONFIG["PLAYER"]
-QUEST_CFG = CONFIG["QUEST"]
 TILES = CONFIG["TILES"]
 
 ALLOWED_COLORS = set(PLAYER_CFG["colors"])
 NPC_SYMBOLS = WORLD_CFG["npc_symbols"]
 PLAYER_SYMBOLS = WORLD_CFG["player_symbols"]
-QUEST_POS = tuple(QUEST_CFG["npc_pos"])
 TILE_RENDER = {tile_id: tile.get("render", {}).get("ascii", "?") for tile_id, tile in TILES.items()}
 # Responsibility change: view maps numeric tile IDs to ASCII symbols.
 DEFAULT_TILE_CHAR = "?"
@@ -26,7 +24,9 @@ DEFAULT_TILE_CHAR = "?"
 @dataclass
 class ViewState:
     map_grid: List[List[int]]
+    map_width: int
     players: Dict[int, PlayerInfo]
+    npc_positions: List[Tuple[int, int]]
     local_name: str
     quest_status: str
     status_line: str
@@ -96,14 +96,13 @@ class AsciiView:
 
     def render(self, view_state: ViewState) -> None:
         height, width = self.stdscr.getmaxyx()
-        map_width = WORLD_CFG["width"]
+        map_grid = view_state.map_grid
+        map_width = view_state.map_width or (len(map_grid[0]) if map_grid else 0)
         info_x = map_width + 2
         info_width = max(0, width - info_x)
         input_y = height - 1
 
         self.stdscr.erase()
-
-        map_grid = view_state.map_grid
         map_height = min(len(map_grid), height)
         if not map_grid:
             _safe_addstr(self.stdscr, 0, 0, "Loading map...")
@@ -119,9 +118,9 @@ class AsciiView:
             quest_icon = NPC_SYMBOLS["ready"]
         elif view_state.quest_status == "done":
             quest_icon = NPC_SYMBOLS["done"]
-        qx, qy = QUEST_POS
-        if 0 <= qy < map_height and 0 <= qx < map_width:
-            _safe_addch(self.stdscr, qy, qx, quest_icon)
+        for qx, qy in view_state.npc_positions:
+            if 0 <= qy < map_height and 0 <= qx < map_width:
+                _safe_addch(self.stdscr, qy, qx, quest_icon)
 
         for player in view_state.players.values():
             if 0 <= player.y < map_height and 0 <= player.x < map_width:

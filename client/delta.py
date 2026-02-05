@@ -133,12 +133,15 @@ def apply_changes(state: ClientState, changes: List[Dict[str, object]]) -> List[
                 _apply_inventory_delta(state, player_id, item_id, -amount)
         elif op == "QUEST_SET":
             player_id = int(change.get("id", 0))
+            quest_id = int(change.get("quest", 0))
             state_value = str(change.get("state", "available"))
             player = state.players.get(player_id)
             if player:
                 player.quest = state_value
             if state.local_player_id == player_id:
                 state.quest_status = state_value
+                if quest_id:
+                    state.primary_quest_id = quest_id
         elif op == "CHAT":
             sender = str(change.get("from", "SERVER"))
             text = str(change.get("text", ""))

@@ -52,6 +52,19 @@ def coerce_inventory(raw: object) -> Dict[int, int]:
     return inventory
 
 
+def coerce_quests(raw: object) -> Dict[int, str]:
+    if not isinstance(raw, dict):
+        return {}
+    quests: Dict[int, str] = {}
+    for key, value in raw.items():
+        try:
+            quest_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        quests[quest_id] = str(value) if value is not None else "available"
+    return quests
+
+
 def save_player_record(path: Path, player: PlayerState) -> None:
     store = load_player_store(path)
     store[player.name] = {
@@ -59,6 +72,6 @@ def save_player_record(path: Path, player: PlayerState) -> None:
         "x": player.x,
         "y": player.y,
         "inventory": {str(item_id): count for item_id, count in player.inventory.items()},
-        "quests": dict(player.quests),
+        "quests": {str(quest_id): state for quest_id, state in player.quests.items()},
     }
     write_player_store(path, store)

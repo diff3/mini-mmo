@@ -111,6 +111,7 @@ CONFIG = {
             "busy": "W",
         },
     },
+    "TILES": TILES,
     "TILE_IDS": TILE_IDS,
     "ITEMS": ITEMS,
     "ITEM_IDS": ITEM_IDS,
@@ -137,7 +138,7 @@ CONFIG = {
         },
     },
     "QUEST": {
-        "id": "wheat_quest",
+        "id": 9000,
         "description": "Bring 1 wheat to the farmer.",
         "required_item": ITEM_IDS["wheat"],
         "required_amount": 1,

@@ -4,6 +4,29 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+OP_WORLD_DEF = 1000
+OP_NPC_DEF = 1100
+OP_QUEST_DEF = 1200
+OP_ITEM_DEF = 1300
+OP_SNAPSHOT = 2000
+OP_DELTA = 3000
+
+
+def build_world_def(width: int, height: int, tiles: List[List[int]]) -> Dict[str, object]:
+    return {"op": OP_WORLD_DEF, "width": width, "height": height, "tiles": tiles}
+
+
+def build_npc_def(npcs: List[Dict[str, object]]) -> Dict[str, object]:
+    return {"op": OP_NPC_DEF, "npcs": npcs}
+
+
+def build_quest_def(quests: List[Dict[str, object]]) -> Dict[str, object]:
+    return {"op": OP_QUEST_DEF, "quests": quests}
+
+
+def build_item_def(items: List[Dict[str, object]]) -> Dict[str, object]:
+    return {"op": OP_ITEM_DEF, "items": items}
+
 
 def op_player_join(
     player_id: int,
@@ -63,7 +86,7 @@ def op_chat(sender: str, text: str) -> Dict[str, object]:
 
 
 def build_delta(tick: int, changes: List[Dict[str, object]]) -> Dict[str, object]:
-    return {"type": "DELTA", "tick": tick, "changes": changes}
+    return {"op": OP_DELTA, "tick": tick, "changes": changes}
 
 
 def build_snapshot(
@@ -74,7 +97,7 @@ def build_snapshot(
     changes: List[Dict[str, object]],
 ) -> Dict[str, object]:
     return {
-        "type": "SNAPSHOT",
+        "op": OP_SNAPSHOT,
         "tick": tick,
         "map": map_grid,
         "players": players,

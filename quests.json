@@ -1,0 +1,13 @@
+{
+  "quests": [
+    {
+      "id": 9000,
+      "name": "wheat_quest",
+      "description": "Bring 1 wheat to the farmer.",
+      "requirements": {
+        "item": 5100,
+        "amount": 1
+      }
+    }
+  ]
+}

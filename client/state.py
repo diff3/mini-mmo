@@ -29,4 +29,9 @@ class ClientState:
     local_name: str = ""
     local_color: str = ""
     quest_status: str = "available"
+    world_def: Dict[str, object] = field(default_factory=dict)
+    npc_defs: Dict[int, Dict[str, object]] = field(default_factory=dict)
+    quest_defs: Dict[int, Dict[str, object]] = field(default_factory=dict)
+    item_defs: Dict[int, Dict[str, object]] = field(default_factory=dict)
+    primary_quest_id: Optional[int] = None
     inventory: Dict[int, int] = field(default_factory=dict)

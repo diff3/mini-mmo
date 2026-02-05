@@ -7,32 +7,35 @@ import asyncio
 import curses
 import json
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from core import actions as actions_logic
 from core.config import CONFIG
-from client.delta import apply_delta, apply_snapshot
+from client.delta import apply_delta, apply_snapshot, coerce_map_grid
 from client.input_mapper import map_key_to_intent
 from client.state import ClientState
 from client.view_ascii import AsciiView, ViewState
 
 NEWLINE = "\n"
 PLAYER_CFG = CONFIG["PLAYER"]
-QUEST_CFG = CONFIG["QUEST"]
 UI_CFG = CONFIG["UI"]
 ACTIONS_CFG = CONFIG["ACTIONS"]
 ACTION_IDS = CONFIG["ACTION_IDS"]
-ITEMS = CONFIG["ITEMS"]
 
 ALLOWED_COLORS = set(PLAYER_CFG["colors"])
 DEFAULT_COLOR = PLAYER_CFG["default_color"]
 
-QUEST_DESC = str(QUEST_CFG["description"])
 MENU_LABELS = UI_CFG["menu_labels"]
 MOVE_KEYS_CFG = PLAYER_CFG["move_keys"]
 UI_KEYS = UI_CFG["keys"]
 MENU_KEYS = ACTIONS_CFG["menu_keys"]
-ITEM_NAMES = {item_id: item.get("name", str(item_id)) for item_id, item in ITEMS.items()}
+
+OP_WORLD_DEF = 1000
+OP_NPC_DEF = 1100
+OP_QUEST_DEF = 1200
+OP_ITEM_DEF = 1300
+OP_SNAPSHOT = 2000
+OP_DELTA = 3000
 
 
 def _expand_key(token: str) -> List[int]:
@@ -70,6 +73,30 @@ def append_chat(state: ClientState, msg: str, max_messages: int = 200) -> None:
         state.chat[:] = state.chat[-max_messages:]
 
 
+def _index_defs(raw: object) -> Dict[int, Dict[str, object]]:
+    if not isinstance(raw, list):
+        return {}
+    indexed: Dict[int, Dict[str, object]] = {}
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            entry_id = int(entry.get("id", 0))
+        except (TypeError, ValueError):
+            continue
+        if entry_id <= 0:
+            continue
+        indexed[entry_id] = dict(entry)
+    return indexed
+
+
+def _coerce_world_def(payload: Dict[str, object]) -> Dict[str, object]:
+    width = int(payload.get("width", 0))
+    height = int(payload.get("height", 0))
+    tiles = coerce_map_grid(payload.get("tiles"))
+    return {"width": width, "height": height, "tiles": tiles}
+
+
 async def read_server(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -86,8 +113,34 @@ async def read_server(
         except json.JSONDecodeError:
             continue
 
-        mtype = str(msg.get("type", "")).upper()
-        if mtype == "SNAPSHOT":
+        op = int(msg.get("op", 0))
+        if op == OP_WORLD_DEF:
+            world_def = _coerce_world_def(msg)
+            async with lock:
+                state.world_def = world_def
+            continue
+
+        if op == OP_NPC_DEF:
+            npc_defs = _index_defs(msg.get("npcs"))
+            async with lock:
+                state.npc_defs = npc_defs
+            continue
+
+        if op == OP_QUEST_DEF:
+            quest_defs = _index_defs(msg.get("quests"))
+            async with lock:
+                state.quest_defs = quest_defs
+                if state.primary_quest_id is None and quest_defs:
+                    state.primary_quest_id = min(quest_defs)
+            continue
+
+        if op == OP_ITEM_DEF:
+            item_defs = _index_defs(msg.get("items"))
+            async with lock:
+                state.item_defs = item_defs
+            continue
+
+        if op == OP_SNAPSHOT:
             tick = int(msg.get("tick", 0))
             async with lock:
                 was_logged_in = state.logged_in
@@ -99,7 +152,7 @@ async def read_server(
             last_tick = tick
             continue
 
-        if mtype == "DELTA":
+        if op == OP_DELTA:
             tick = int(msg.get("tick", 0))
             if last_tick is not None and tick != last_tick + 1:
                 await send_json(writer, {"type": "RESYNC"})
@@ -164,6 +217,11 @@ async def curses_loop(
                 local_name=state.local_name,
                 local_color=state.local_color,
                 quest_status=state.quest_status,
+                world_def=dict(state.world_def),
+                npc_defs=dict(state.npc_defs),
+                quest_defs=dict(state.quest_defs),
+                item_defs=dict(state.item_defs),
+                primary_quest_id=state.primary_quest_id,
                 inventory=dict(state.inventory),
             )
 
@@ -181,6 +239,21 @@ async def curses_loop(
 
         local_player = snapshot.players.get(snapshot.local_player_id)
         menu_actions = actions_logic.available_actions(snapshot.map_grid, local_player, snapshot.inventory)
+        map_width = int(snapshot.world_def.get("width", 0)) if snapshot.world_def else 0
+        if not map_width and snapshot.map_grid:
+            map_width = len(snapshot.map_grid[0])
+        npc_positions: List[Tuple[int, int]] = []
+        for npc in snapshot.npc_defs.values():
+            try:
+                npc_positions.append((int(npc.get("x", -1)), int(npc.get("y", -1))))
+            except (TypeError, ValueError):
+                continue
+        quest_id = snapshot.primary_quest_id
+        if quest_id is None and snapshot.quest_defs:
+            quest_id = min(snapshot.quest_defs)
+        quest_desc = ""
+        if quest_id is not None:
+            quest_desc = str(snapshot.quest_defs.get(quest_id, {}).get("description", ""))
 
         if menu_open:
             info_lines = ["Action menu:"] + build_menu_entries(menu_actions) + [
@@ -188,7 +261,7 @@ async def curses_loop(
             ]
         elif inventory_open:
             items = [
-                (ITEM_NAMES.get(item_id, str(item_id)), count)
+                (snapshot.item_defs.get(item_id, {}).get("name", str(item_id)), count)
                 for item_id, count in snapshot.inventory.items()
                 if count > 0
             ]
@@ -198,7 +271,7 @@ async def curses_loop(
                 info_lines = ["Inventory:", "(empty)"]
         elif journal_open:
             if snapshot.quest_status in ("active", "ready"):
-                info_lines = ["Quest:", QUEST_DESC]
+                info_lines = ["Quest:", quest_desc]
             elif snapshot.quest_status == "done":
                 info_lines = ["Quest:", "Completed."]
             else:
@@ -208,7 +281,9 @@ async def curses_loop(
 
         view_state = ViewState(
             map_grid=snapshot.map_grid,
+            map_width=map_width,
             players=snapshot.players,
+            npc_positions=npc_positions,
             local_name=snapshot.local_name,
             quest_status=snapshot.quest_status,
             status_line=status,

@@ -10,7 +10,7 @@ from core.player import has_item, remove_item
 from core.state import ItemDelta, PlayerState
 
 QUEST_CFG = CONFIG["QUEST"]
-QUEST_ID = QUEST_CFG["id"]
+QUEST_ID = int(QUEST_CFG["id"])
 QUEST_ITEM = int(QUEST_CFG["required_item"])
 QUEST_AMOUNT = int(QUEST_CFG["required_amount"])
 

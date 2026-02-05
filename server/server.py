@@ -14,7 +14,8 @@ from core import world as world_logic
 from core.config import CONFIG
 from core.state import PlayerState
 from server import delta as delta_proto
-from server.persistence import coerce_inventory, load_player_record, save_player_record
+from server.definitions import load_definitions
+from server.persistence import coerce_inventory, coerce_quests, load_player_record, save_player_record
 
 NEWLINE = "\n"
 TIMING_CFG = CONFIG["TIMING"]
@@ -30,6 +31,10 @@ ACTION_NAMES = CONFIG["ACTION_NAMES"]
 HEARTBEAT_INTERVAL = float(TIMING_CFG["heartbeat_interval_s"])
 
 PLAYER_STORE_PATH = Path("players.json")
+WORLD_DEF_PATH = Path("world.json")
+NPC_DEF_PATH = Path("npcs.json")
+QUEST_DEF_PATH = Path("quests.json")
+ITEM_DEF_PATH = Path("items.json")
 
 
 @dataclass
@@ -49,13 +54,26 @@ class GameServer:
     def __init__(self, host: str = "0.0.0.0", port: int = 7777) -> None:
         self.host = host
         self.port = port
-        self.world = world_logic.build_world()
+        self.definitions = load_definitions(WORLD_DEF_PATH, NPC_DEF_PATH, QUEST_DEF_PATH, ITEM_DEF_PATH)
+        self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
         self.sessions: Dict[asyncio.StreamWriter, Session] = {}
         self.next_player_id = 1
 
     @property
     def players(self) -> List[PlayerState]:
         return [session.player for session in self.sessions.values() if session.player]
+
+    def _copy_world_tiles(self) -> List[List[int]]:
+        tiles = self.definitions.world.get("tiles")
+        if not isinstance(tiles, list):
+            return []
+        return [list(map(int, row)) for row in tiles if isinstance(row, list)]
+
+    def _quest_pos_from_defs(self) -> tuple[int, int]:
+        for npc_id in sorted(self.definitions.npcs):
+            npc = self.definitions.npcs[npc_id]
+            return int(npc.get("x", 0)), int(npc.get("y", 0))
+        return 0, 0
 
     async def _send(self, writer: asyncio.StreamWriter, payload: Dict[str, object]) -> None:
         data = (json.dumps(payload) + NEWLINE).encode("utf-8")
@@ -133,6 +151,20 @@ class GameServer:
         if failed:
             await self._drop_session(session.writer)
 
+    async def _send_definitions(self, session: Session) -> None:
+        world = self.definitions.world
+        await self._send(
+            session.writer,
+            delta_proto.build_world_def(
+                int(world.get("width", 0)),
+                int(world.get("height", 0)),
+                world.get("tiles") if isinstance(world.get("tiles"), list) else [],
+            ),
+        )
+        await self._send(session.writer, delta_proto.build_npc_def(list(self.definitions.npcs.values())))
+        await self._send(session.writer, delta_proto.build_quest_def(list(self.definitions.quests.values())))
+        await self._send(session.writer, delta_proto.build_item_def(list(self.definitions.items.values())))
+
     async def _broadcast_chat(self, name: str, text: str) -> None:
         await self._broadcast_delta([delta_proto.op_chat(name, text)])
 
@@ -150,11 +182,12 @@ class GameServer:
                 player.action_remaining -= 1
                 if player.action_remaining > 0:
                     continue
-                action = player.action
-                player.action = None
-                player.action_pos = None
-                if action:
+                if player.action:
+                    # Bug fix: complete actions before clearing action state so mutations apply.
                     result = actions_logic.complete_action(self.world, player)
+                    action = player.action
+                    player.action = None
+                    player.action_pos = None
                     if result.tree_removed_pos:
                         ax, ay = result.tree_removed_pos
                         print(f"[EVENT] tree removed at ({ax},{ay})")
@@ -253,11 +286,9 @@ class GameServer:
                         y = max(0, min(self.world.height - 1, y))
                         session.player = PlayerState(name=name, color=saved_color, x=x, y=y)
                         inventory = coerce_inventory(record.get("inventory"))
-                        quests = record.get("quests")
+                        quests = coerce_quests(record.get("quests"))
                         session.player.inventory = inventory
-                        session.player.quests = dict(quests) if isinstance(quests, dict) and quests else {
-                            quests_logic.QUEST_ID: "available"
-                        }
+                        session.player.quests = quests or {quests_logic.QUEST_ID: "available"}
                         print(f"[EVENT] player logged in: {name}")
                         print(f"[EVENT] player loaded at ({x},{y})")
                     else:
@@ -272,6 +303,7 @@ class GameServer:
                         print(f"[EVENT] player created: {name}")
 
                     session.player_id = self._allocate_player_id()
+                    await self._send_definitions(session)
                     await self._send_snapshot(session)
                     quest_state = session.player.quests.get(quests_logic.QUEST_ID, "available")
                     await self._broadcast_delta(
@@ -367,6 +399,7 @@ class GameServer:
 
                 elif mtype == "RESYNC":
                     if session.player:
+                        await self._send_definitions(session)
                         await self._send_snapshot(session)
 
         finally:

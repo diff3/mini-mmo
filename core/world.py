@@ -164,15 +164,15 @@ def adjacent_choppable_pos(world: WorldState, x: int, y: int) -> Optional[Tuple[
     return None
 
 
-def advance_growth(world: WorldState) -> bool:
-    changed = False
+def advance_growth(world: WorldState) -> List[Tuple[int, int, int]]:
+    changes: List[Tuple[int, int, int]] = []
     for (gx, gy), remaining in list(world.growing_crops.items()):
         remaining -= 1
         if remaining <= 0:
             if get_tile(world, gx, gy) == GROWING_TILE_ID:
                 set_tile(world, gx, gy, GROWN_TILE_ID)
-                changed = True
+                changes.append((gx, gy, GROWN_TILE_ID))
             world.growing_crops.pop((gx, gy), None)
         else:
             world.growing_crops[(gx, gy)] = remaining
-    return changed
+    return changes

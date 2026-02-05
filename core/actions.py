@@ -38,6 +38,7 @@ class ActionStartResult:
     message: Optional[str] = None
     action_pos: Optional[Tuple[int, int]] = None
     changed: bool = False
+    tile_changes: List[Tuple[int, int, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -46,6 +47,7 @@ class ActionCompleteResult:
     item_deltas: List[ItemDelta] = field(default_factory=list)
     quest_ready: bool = False
     tree_removed_pos: Optional[Tuple[int, int]] = None
+    tile_changes: List[Tuple[int, int, int]] = field(default_factory=list)
 
 
 def action_order() -> List[str]:
@@ -139,7 +141,12 @@ def _start_plant(world: WorldState, player: PlayerState) -> ActionStartResult:
     if tile_id != TILLED_TILE_ID:
         return ActionStartResult(ok=False, message="Must plant on tilled soil")
     set_tile(world, player.x, player.y, GROWING_TILE_ID)
-    return ActionStartResult(ok=True, action_pos=(player.x, player.y), changed=True)
+    return ActionStartResult(
+        ok=True,
+        action_pos=(player.x, player.y),
+        changed=True,
+        tile_changes=[(player.x, player.y, GROWING_TILE_ID)],
+    )
 
 
 def _start_harvest(world: WorldState, player: PlayerState) -> ActionStartResult:
@@ -188,6 +195,7 @@ def _complete_tile(world: WorldState, player: PlayerState, result: ActionComplet
     if get_tile(world, ax, ay) == GROUND_TILE_ID:
         set_tile(world, ax, ay, TILLED_TILE_ID)
         result.changed = True
+        result.tile_changes.append((ax, ay, TILLED_TILE_ID))
 
 
 def _complete_plant(world: WorldState, player: PlayerState, result: ActionCompleteResult) -> None:
@@ -199,6 +207,7 @@ def _complete_plant(world: WorldState, player: PlayerState, result: ActionComple
             world.growing_crops[(ax, ay)] = extra_growth
         else:
             set_tile(world, ax, ay, GROWN_TILE_ID)
+            result.tile_changes.append((ax, ay, GROWN_TILE_ID))
         result.changed = True
 
 
@@ -207,6 +216,7 @@ def _complete_harvest(world: WorldState, player: PlayerState, result: ActionComp
     if get_tile(world, ax, ay) == GROWN_TILE_ID:
         set_tile(world, ax, ay, TILLED_TILE_ID)
         world.growing_crops.pop((ax, ay), None)
+        result.tile_changes.append((ax, ay, TILLED_TILE_ID))
         new_total = add_item(player, WHEAT_ITEM_ID, 1)
         if new_total is not None:
             result.item_deltas.append(ItemDelta(item=WHEAT_ITEM_ID, delta=1, total=new_total))
@@ -218,6 +228,7 @@ def _complete_plant_tree(world: WorldState, player: PlayerState, result: ActionC
     ax, ay = player.action_pos
     if can_plant_tree(get_tile(world, ax, ay)):
         set_tile(world, ax, ay, TREE_TILE_ID)
+        result.tile_changes.append((ax, ay, TREE_TILE_ID))
         new_total = remove_item(player, WOOD_ITEM_ID, 1)
         if new_total is not None:
             result.item_deltas.append(ItemDelta(item=WOOD_ITEM_ID, delta=-1, total=new_total))
@@ -228,6 +239,7 @@ def _complete_chop(world: WorldState, player: PlayerState, result: ActionComplet
     ax, ay = player.action_pos
     if is_choppable(get_tile(world, ax, ay)):
         set_tile(world, ax, ay, GROUND_TILE_ID)
+        result.tile_changes.append((ax, ay, GROUND_TILE_ID))
         new_total = add_item(player, WOOD_ITEM_ID, 1)
         if new_total is not None:
             result.item_deltas.append(ItemDelta(item=WOOD_ITEM_ID, delta=1, total=new_total))

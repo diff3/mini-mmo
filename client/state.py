@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 @dataclass
 class PlayerInfo:
+    player_id: int
     name: str
     x: int
     y: int
@@ -20,10 +21,11 @@ class PlayerInfo:
 @dataclass
 class ClientState:
     map_grid: List[List[int]] = field(default_factory=list)
-    players: Dict[str, PlayerInfo] = field(default_factory=dict)
+    players: Dict[int, PlayerInfo] = field(default_factory=dict)
     chat: List[str] = field(default_factory=list)
     connected: bool = False
     logged_in: bool = False
+    local_player_id: Optional[int] = None
     local_name: str = ""
     local_color: str = ""
     quest_status: str = "available"

@@ -7,12 +7,13 @@ import asyncio
 import curses
 import json
 import sys
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from core import actions as actions_logic
 from core.config import CONFIG
+from client.delta import apply_delta, apply_snapshot
 from client.input_mapper import map_key_to_intent
-from client.state import ClientState, PlayerInfo
+from client.state import ClientState
 from client.view_ascii import AsciiView, ViewState
 
 NEWLINE = "\n"
@@ -20,6 +21,7 @@ PLAYER_CFG = CONFIG["PLAYER"]
 QUEST_CFG = CONFIG["QUEST"]
 UI_CFG = CONFIG["UI"]
 ACTIONS_CFG = CONFIG["ACTIONS"]
+ACTION_IDS = CONFIG["ACTION_IDS"]
 ITEMS = CONFIG["ITEMS"]
 
 ALLOWED_COLORS = set(PLAYER_CFG["colors"])
@@ -68,45 +70,13 @@ def append_chat(state: ClientState, msg: str, max_messages: int = 200) -> None:
         state.chat[:] = state.chat[-max_messages:]
 
 
-def coerce_inventory(raw: object) -> Dict[int, int]:
-    # Responsibility change: inventory uses numeric item IDs.
-    if not isinstance(raw, dict):
-        return {}
-    inventory: Dict[int, int] = {}
-    for key, value in raw.items():
-        try:
-            item_id = int(key)
-        except (TypeError, ValueError):
-            continue
-        try:
-            amount = int(value)
-        except (TypeError, ValueError):
-            amount = 0
-        if amount > 0:
-            inventory[item_id] = amount
-    return inventory
-
-
-def coerce_map_grid(raw: object) -> List[List[int]]:
-    # Responsibility change: map payload uses numeric tile IDs.
-    if not isinstance(raw, list):
-        return []
-    grid: List[List[int]] = []
-    for row in raw:
-        if not isinstance(row, list):
-            continue
-        converted_row: List[int] = []
-        for tile in row:
-            try:
-                converted_row.append(int(tile))
-            except (TypeError, ValueError):
-                converted_row.append(0)
-        grid.append(converted_row)
-    return grid
-
-
-async def read_server(reader: asyncio.StreamReader, state: ClientState, lock: asyncio.Lock) -> None:
-    known_names: set[str] = set()
+async def read_server(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    state: ClientState,
+    lock: asyncio.Lock,
+) -> None:
+    last_tick: Optional[int] = None
     while True:
         line = await reader.readline()
         if not line:
@@ -116,66 +86,31 @@ async def read_server(reader: asyncio.StreamReader, state: ClientState, lock: as
         except json.JSONDecodeError:
             continue
 
-        mtype = msg.get("type")
-        if mtype == "login_ok":
-            name = str(msg.get("name", "")).strip()
-            color = str(msg.get("color", DEFAULT_COLOR)).strip().lower()
+        mtype = str(msg.get("type", "")).upper()
+        if mtype == "SNAPSHOT":
+            tick = int(msg.get("tick", 0))
             async with lock:
-                state.logged_in = True
-                state.local_name = name
-                state.local_color = color if color in ALLOWED_COLORS else DEFAULT_COLOR
-                append_chat(state, f"* Logged in as {state.local_name} ({state.local_color})")
+                was_logged_in = state.logged_in
+                chat_lines = apply_snapshot(state, msg)
+                for line_text in chat_lines:
+                    append_chat(state, line_text)
+                if not was_logged_in and state.local_name:
+                    append_chat(state, f"* Logged in as {state.local_name} ({state.local_color})")
+            last_tick = tick
             continue
 
-        if mtype == "state":
-            map_grid = coerce_map_grid(msg.get("map"))
-            players_raw = msg.get("players") or []
-            players: Dict[str, PlayerInfo] = {}
-            new_names: set[str] = set()
-            for item in players_raw:
-                name = str(item.get("name", "")).strip()
-                if not name:
-                    continue
-                player = PlayerInfo(
-                    name=name,
-                    x=int(item.get("x", 0)),
-                    y=int(item.get("y", 0)),
-                    color=str(item.get("color", DEFAULT_COLOR)).strip().lower(),
-                    busy=bool(item.get("busy", False)),
-                    quest=str(item.get("quest", "available")),
-                    inventory=coerce_inventory(item.get("inventory")),
-                )
-                players[name] = player
-                new_names.add(name)
-
-            joins = new_names - known_names
-            leaves = known_names - new_names
-            known_names = new_names
-
-            async with lock:
-                if map_grid:
-                    state.map_grid = map_grid
-                state.players = players
-                if state.local_name and state.local_name in players:
-                    state.quest_status = players[state.local_name].quest
-                    state.inventory = dict(players[state.local_name].inventory)
-                local_name = state.local_name
-                for name in sorted(joins):
-                    if name != local_name:
-                        append_chat(state, f"* Player joined: {name}")
-                for name in sorted(leaves):
-                    if name != local_name:
-                        append_chat(state, f"* Player left: {name}")
-            continue
-
-        if mtype == "chat":
-            from_name = str(msg.get("from", "")).strip() or "SERVER"
-            text = str(msg.get("text", "")).strip()
-            if not text:
+        if mtype == "DELTA":
+            tick = int(msg.get("tick", 0))
+            if last_tick is not None and tick != last_tick + 1:
+                await send_json(writer, {"type": "RESYNC"})
+                last_tick = None
                 continue
-            line_text = f"* {text}" if from_name == "SERVER" else f"{from_name}: {text}"
             async with lock:
-                append_chat(state, line_text)
+                chat_lines = apply_delta(state, msg)
+                for line_text in chat_lines:
+                    append_chat(state, line_text)
+            last_tick = tick
+            continue
 
 
 def build_menu_entries(menu_actions: List[str]) -> List[str]:
@@ -225,6 +160,7 @@ async def curses_loop(
                 chat=list(state.chat),
                 connected=state.connected,
                 logged_in=state.logged_in,
+                local_player_id=state.local_player_id,
                 local_name=state.local_name,
                 local_color=state.local_color,
                 quest_status=state.quest_status,
@@ -243,7 +179,7 @@ async def curses_loop(
         height, _ = stdscr.getmaxyx()
         log_height = max(0, height - 2)
 
-        local_player = snapshot.players.get(snapshot.local_name)
+        local_player = snapshot.players.get(snapshot.local_player_id)
         menu_actions = actions_logic.available_actions(snapshot.map_grid, local_player, snapshot.inventory)
 
         if menu_open:
@@ -309,7 +245,7 @@ async def curses_loop(
         if input_mode:
             if intent.type == "ENTER":
                 if chat_input.strip() and snapshot.logged_in:
-                    await send_json(writer, {"type": "chat", "text": chat_input})
+                    await send_json(writer, {"type": "CHAT", "text": chat_input})
                 chat_input = ""
                 input_mode = False
                 continue
@@ -342,8 +278,11 @@ async def curses_loop(
                 key_chr = str(intent.payload["ch"])
                 menu_map = {MENU_KEYS[action]: action for action in menu_actions if action in MENU_KEYS}
                 if key_chr in menu_map and snapshot.logged_in:
-                    await send_json(writer, {"type": "action", "action": menu_map[key_chr]})
-                    menu_open = False
+                    action_name = menu_map[key_chr]
+                    action_id = ACTION_IDS.get(action_name)
+                    if action_id is not None:
+                        await send_json(writer, {"type": "ACTION", "action": action_id})
+                        menu_open = False
             continue
 
         if intent.type == "ENTER":
@@ -351,11 +290,11 @@ async def curses_loop(
             continue
 
         if intent.type == "INTERACT" and snapshot.logged_in:
-            await send_json(writer, {"type": "interact"})
+            await send_json(writer, {"type": "INTERACT"})
             continue
 
         if intent.type == "MOVE" and snapshot.logged_in and intent.payload:
-            await send_json(writer, {"type": "move", "dx": intent.payload["dx"], "dy": intent.payload["dy"]})
+            await send_json(writer, {"type": "MOVE", "dx": intent.payload["dx"], "dy": intent.payload["dy"]})
             continue
 
 
@@ -374,12 +313,12 @@ async def run_client(
     async with lock:
         append_chat(state, f"* Connected to {host}:{port}")
 
-    login_payload = {"type": "login", "name": name, "mode": login_mode}
+    login_payload = {"type": "LOGIN", "name": name, "mode": login_mode}
     if login_mode == "create":
         login_payload["color"] = color
     await send_json(writer, login_payload)
 
-    reader_task = asyncio.create_task(read_server(reader, state, lock))
+    reader_task = asyncio.create_task(read_server(reader, writer, state, lock))
     try:
         await curses_loop(stdscr, writer, state, lock)
     finally:

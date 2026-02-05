@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -13,6 +13,7 @@ from core import quests as quests_logic
 from core import world as world_logic
 from core.config import CONFIG
 from core.state import PlayerState
+from server import delta as delta_proto
 from server.persistence import coerce_inventory, load_player_record, save_player_record
 
 NEWLINE = "\n"
@@ -24,6 +25,7 @@ ALLOWED_COLORS = set(PLAYER_CFG["colors"])
 DEFAULT_COLOR = PLAYER_CFG["default_color"]
 
 ACTION_DISPLAY = UI_CFG["menu_labels"]
+ACTION_NAMES = CONFIG["ACTION_NAMES"]
 
 HEARTBEAT_INTERVAL = float(TIMING_CFG["heartbeat_interval_s"])
 
@@ -36,6 +38,9 @@ class Session:
     writer: asyncio.StreamWriter
     peer: str
     player: Optional[PlayerState] = None
+    player_id: Optional[int] = None
+    tick: int = 0
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class GameServer:
@@ -46,6 +51,7 @@ class GameServer:
         self.port = port
         self.world = world_logic.build_world()
         self.sessions: Dict[asyncio.StreamWriter, Session] = {}
+        self.next_player_id = 1
 
     @property
     def players(self) -> List[PlayerState]:
@@ -56,43 +62,91 @@ class GameServer:
         writer.write(data)
         await writer.drain()
 
-    async def _broadcast(self, payload: Dict[str, object]) -> None:
-        dead: List[asyncio.StreamWriter] = []
-        for session in list(self.sessions.values()):
+    def _allocate_player_id(self) -> int:
+        player_id = self.next_player_id
+        self.next_player_id += 1
+        return player_id
+
+    def _build_snapshot_players(self) -> List[Dict[str, object]]:
+        players_list: List[Dict[str, object]] = []
+        for session in self.sessions.values():
+            if not session.player or session.player_id is None:
+                continue
+            player = session.player
+            players_list.append(
+                {
+                    "id": session.player_id,
+                    "name": player.name,
+                    "x": player.x,
+                    "y": player.y,
+                    "color": player.color,
+                    "busy": player.action_remaining > 0,
+                    "inventory": dict(player.inventory),
+                    "quest": player.quests.get(quests_logic.QUEST_ID, "available"),
+                }
+            )
+        return players_list
+
+    async def _send_delta(self, session: Session, changes: List[Dict[str, object]]) -> None:
+        if not changes:
+            return
+        failed = False
+        async with session.send_lock:
+            session.tick += 1
+            payload = delta_proto.build_delta(session.tick, changes)
             try:
                 await self._send(session.writer, payload)
             except Exception:
-                dead.append(session.writer)
-        for writer in dead:
-            await self._drop_session(writer)
+                failed = True
+        if failed:
+            await self._drop_session(session.writer)
 
-    async def _broadcast_state(self) -> None:
-        players_list = [
-            {
-                "name": player.name,
-                "x": player.x,
-                "y": player.y,
-                "color": player.color,
-                "busy": player.action_remaining > 0,
-                "inventory": dict(player.inventory),
-                "quest": player.quests.get(quests_logic.QUEST_ID, "available"),
-            }
-            for player in self.players
-        ]
-        payload = {"type": "state", "map": self.world.map_grid, "players": players_list}
-        await self._broadcast(payload)
+    async def _broadcast_delta(
+        self,
+        changes: List[Dict[str, object]],
+        exclude: Optional[Session] = None,
+    ) -> None:
+        if not changes:
+            return
+        tasks = []
+        for session in list(self.sessions.values()):
+            if session is exclude or not session.player:
+                continue
+            tasks.append(self._send_delta(session, changes))
+        if tasks:
+            await asyncio.gather(*tasks)
+
+    async def _send_snapshot(self, session: Session, changes: Optional[List[Dict[str, object]]] = None) -> None:
+        failed = False
+        async with session.send_lock:
+            payload = delta_proto.build_snapshot(
+                session.tick,
+                self.world.map_grid,
+                self._build_snapshot_players(),
+                session.player_id or 0,
+                changes or [],
+            )
+            try:
+                await self._send(session.writer, payload)
+            except Exception:
+                failed = True
+        if failed:
+            await self._drop_session(session.writer)
 
     async def _broadcast_chat(self, name: str, text: str) -> None:
-        await self._broadcast({"type": "chat", "from": name, "text": text})
+        await self._broadcast_delta([delta_proto.op_chat(name, text)])
 
     async def _heartbeat_loop(self) -> None:
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
-            changed = world_logic.advance_growth(self.world)
+            changes: List[Dict[str, object]] = []
+            for gx, gy, tile_id in world_logic.advance_growth(self.world):
+                changes.append(delta_proto.op_tile_set(gx, gy, tile_id))
             for session in list(self.sessions.values()):
                 player = session.player
                 if not player or player.action_remaining <= 0:
                     continue
+                player_id = session.player_id
                 player.action_remaining -= 1
                 if player.action_remaining > 0:
                     continue
@@ -107,22 +161,37 @@ class GameServer:
                     for delta in result.item_deltas:
                         if delta.delta > 0:
                             print(f"[EVENT] {player.name} gained {delta.item} (total={delta.total})")
+                            if player_id is not None:
+                                changes.append(delta_proto.op_inv_add(player_id, delta.item, delta.delta))
                         else:
                             print(f"[EVENT] {player.name} consumed {delta.item} (total={delta.total})")
+                            if player_id is not None:
+                                changes.append(delta_proto.op_inv_del(player_id, delta.item, -delta.delta))
+                    for ax, ay, tile_id in result.tile_changes:
+                        changes.append(delta_proto.op_tile_set(ax, ay, tile_id))
                     if action == "chop":
                         print(f"[EVENT] {player.name} finished chopping tree")
                     else:
                         print(f"[EVENT] {player.name} finished action: {ACTION_DISPLAY.get(action, action)}")
                     if result.quest_ready:
                         print(f"[EVENT] {player.name} quest ready")
-                    changed = changed or result.changed
-            if changed:
-                await self._broadcast_state()
+                        if player_id is not None:
+                            changes.append(
+                                delta_proto.op_quest_set(
+                                    player_id,
+                                    quests_logic.QUEST_ID,
+                                    quests_logic.get_quest_state(player),
+                                )
+                            )
+                if player_id is not None:
+                    changes.append(delta_proto.op_player_busy(player_id, False))
+            await self._broadcast_delta(changes)
 
     async def _drop_session(self, writer: asyncio.StreamWriter) -> None:
         session = self.sessions.pop(writer, None)
         if not session:
             return
+        player_id = session.player_id
         if session.player:
             save_player_record(PLAYER_STORE_PATH, session.player)
             print(f"[EVENT] player logout: {session.player.name}")
@@ -132,8 +201,8 @@ class GameServer:
             await writer.wait_closed()
         except Exception:
             pass
-        if session.player:
-            await self._broadcast_state()
+        if player_id is not None:
+            await self._broadcast_delta([delta_proto.op_player_leave(player_id)])
 
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = "unknown"
@@ -155,25 +224,25 @@ class GameServer:
                 except json.JSONDecodeError:
                     continue
 
-                mtype = msg.get("type")
+                mtype = str(msg.get("type", "")).upper()
 
-                if mtype == "login":
+                if mtype == "LOGIN":
                     if session.player:
-                        await self._send(writer, {"type": "chat", "from": "SERVER", "text": "Already logged in"})
+                        await self._send_delta(session, [delta_proto.op_chat("SERVER", "Already logged in")])
                         continue
                     name = str(msg.get("name", "")).strip()
                     mode = str(msg.get("mode", "create")).strip().lower()
                     color = str(msg.get("color", "")).strip().lower()
                     if not name:
-                        await self._send(writer, {"type": "chat", "from": "SERVER", "text": "Name required"})
+                        await self._send_delta(session, [delta_proto.op_chat("SERVER", "Name required")])
                         continue
                     if any(player.name == name for player in self.players):
-                        await self._send(writer, {"type": "chat", "from": "SERVER", "text": "Name already in use"})
+                        await self._send_delta(session, [delta_proto.op_chat("SERVER", "Name already in use")])
                         continue
                     if mode == "login":
                         record = load_player_record(PLAYER_STORE_PATH, name)
                         if not record:
-                            await self._send(writer, {"type": "chat", "from": "SERVER", "text": "Character not found"})
+                            await self._send_delta(session, [delta_proto.op_chat("SERVER", "Character not found")])
                             continue
                         saved_color = str(record.get("color", DEFAULT_COLOR)).strip().lower()
                         if saved_color not in ALLOWED_COLORS:
@@ -191,23 +260,37 @@ class GameServer:
                         }
                         print(f"[EVENT] player logged in: {name}")
                         print(f"[EVENT] player loaded at ({x},{y})")
-                        await self._send(writer, {"type": "login_ok", "name": name, "color": saved_color, "x": x, "y": y})
-                        await self._broadcast_state()
-                        continue
-                    if color not in ALLOWED_COLORS:
-                        color = DEFAULT_COLOR
-                    if load_player_record(PLAYER_STORE_PATH, name):
-                        await self._send(writer, {"type": "chat", "from": "SERVER", "text": "Character already exists"})
-                        continue
-                    x, y = world_logic.find_spawn(self.world, self.players)
-                    session.player = PlayerState(name=name, color=color, x=x, y=y)
-                    session.player.quests = {quests_logic.QUEST_ID: "available"}
-                    print(f"[EVENT] player created: {name}")
-                    await self._send(writer, {"type": "login_ok", "name": name, "color": color, "x": x, "y": y})
-                    await self._broadcast_state()
+                    else:
+                        if color not in ALLOWED_COLORS:
+                            color = DEFAULT_COLOR
+                        if load_player_record(PLAYER_STORE_PATH, name):
+                            await self._send_delta(session, [delta_proto.op_chat("SERVER", "Character already exists")])
+                            continue
+                        x, y = world_logic.find_spawn(self.world, self.players)
+                        session.player = PlayerState(name=name, color=color, x=x, y=y)
+                        session.player.quests = {quests_logic.QUEST_ID: "available"}
+                        print(f"[EVENT] player created: {name}")
 
-                elif mtype == "move":
-                    if not session.player:
+                    session.player_id = self._allocate_player_id()
+                    await self._send_snapshot(session)
+                    quest_state = session.player.quests.get(quests_logic.QUEST_ID, "available")
+                    await self._broadcast_delta(
+                        [
+                            delta_proto.op_player_join(
+                                session.player_id,
+                                session.player.name,
+                                session.player.color,
+                                session.player.x,
+                                session.player.y,
+                                session.player.action_remaining > 0,
+                                quest_state,
+                            )
+                        ],
+                        exclude=session,
+                    )
+
+                elif mtype == "MOVE":
+                    if not session.player or session.player_id is None:
                         continue
                     dx = int(msg.get("dx", 0))
                     dy = int(msg.get("dy", 0))
@@ -219,9 +302,9 @@ class GameServer:
                     nx, ny = player.x + dx, player.y + dy
                     if not world_logic.is_blocked(self.world, nx, ny, self.players, ignore=player):
                         player.x, player.y = nx, ny
-                        await self._broadcast_state()
+                        await self._broadcast_delta([delta_proto.op_player_pos(session.player_id, nx, ny)])
 
-                elif mtype == "chat":
+                elif mtype == "CHAT":
                     if not session.player:
                         continue
                     text = str(msg.get("text", "")).strip()
@@ -229,20 +312,21 @@ class GameServer:
                         continue
                     await self._broadcast_chat(session.player.name, text)
 
-                elif mtype == "action":
-                    if not session.player:
+                elif mtype == "ACTION":
+                    if not session.player or session.player_id is None:
                         continue
-                    action = str(msg.get("action", "")).strip().lower()
-                    if actions_logic.action_duration(action) is None:
+                    action_id = int(msg.get("action", 0))
+                    action = ACTION_NAMES.get(action_id)
+                    if not action or actions_logic.action_duration(action) is None:
                         continue
                     player = session.player
                     if player.action_remaining > 0:
-                        await self._send(writer, {"type": "chat", "from": "SERVER", "text": "You are busy"})
+                        await self._send_delta(session, [delta_proto.op_chat("SERVER", "You are busy")])
                         continue
                     start = actions_logic.start_action(self.world, player, action)
                     if not start.ok:
                         if start.message:
-                            await self._send(writer, {"type": "chat", "from": "SERVER", "text": start.message})
+                            await self._send_delta(session, [delta_proto.op_chat("SERVER", start.message)])
                         continue
                     player.action = action
                     player.action_remaining = actions_logic.action_duration(action) or 0
@@ -252,10 +336,14 @@ class GameServer:
                         print(f"[EVENT] {player.name} started chopping tree at ({ax},{ay})")
                     else:
                         print(f"[EVENT] {player.name} started action: {ACTION_DISPLAY.get(action, action)}")
-                    await self._broadcast_state()
+                    changes = []
+                    for ax, ay, tile_id in start.tile_changes:
+                        changes.append(delta_proto.op_tile_set(ax, ay, tile_id))
+                    changes.append(delta_proto.op_player_busy(session.player_id, True))
+                    await self._broadcast_delta(changes)
 
-                elif mtype == "interact":
-                    if not session.player:
+                elif mtype == "INTERACT":
+                    if not session.player or session.player_id is None:
                         continue
                     player = session.player
                     if not world_logic.is_adjacent_to_quest(self.world, player.x, player.y):
@@ -267,12 +355,19 @@ class GameServer:
                             print(f"[EVENT] {player.name} accepted quest")
                         elif state == "done":
                             print(f"[EVENT] {player.name} completed quest")
+                        changes = [delta_proto.op_quest_set(session.player_id, quests_logic.QUEST_ID, state)]
                         for delta in quest_result.item_deltas:
                             if delta.delta > 0:
                                 print(f"[EVENT] {player.name} gained {delta.item} (total={delta.total})")
+                                changes.append(delta_proto.op_inv_add(session.player_id, delta.item, delta.delta))
                             else:
                                 print(f"[EVENT] {player.name} consumed {delta.item} (total={delta.total})")
-                        await self._broadcast_state()
+                                changes.append(delta_proto.op_inv_del(session.player_id, delta.item, -delta.delta))
+                        await self._broadcast_delta(changes)
+
+                elif mtype == "RESYNC":
+                    if session.player:
+                        await self._send_snapshot(session)
 
         finally:
             await self._drop_session(writer)

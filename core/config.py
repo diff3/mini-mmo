@@ -145,6 +145,13 @@ CONFIG = {
     },
     "ACTIONS": {
         "order": ["tile", "plant", "harvest", "chop", "plant_tree"],
+        "ids": {
+            "tile": 7100,
+            "plant": 7110,
+            "harvest": 7120,
+            "chop": 7130,
+            "plant_tree": 7140,
+        },
         "menu_keys": {
             "tile": "1",
             "plant": "2",
@@ -153,6 +160,8 @@ CONFIG = {
             "plant_tree": "5",
         },
     },
+    "ACTION_IDS": {},
+    "ACTION_NAMES": {},
     "UI": {
         "keys": {
             "menu": "M",
@@ -171,3 +180,6 @@ CONFIG = {
         "move_hint": "WASD/arrows to move",
     },
 }
+
+CONFIG["ACTION_IDS"] = dict(CONFIG["ACTIONS"]["ids"])
+CONFIG["ACTION_NAMES"] = {action_id: name for name, action_id in CONFIG["ACTION_IDS"].items()}

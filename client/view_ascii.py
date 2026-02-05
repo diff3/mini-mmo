@@ -26,7 +26,7 @@ DEFAULT_TILE_CHAR = "?"
 @dataclass
 class ViewState:
     map_grid: List[List[int]]
-    players: Dict[str, PlayerInfo]
+    players: Dict[int, PlayerInfo]
     local_name: str
     quest_status: str
     status_line: str

@@ -12,6 +12,7 @@ from core import actions as actions_logic
 from core import quests as quests_logic
 from core import world as world_logic
 from core.config import CONFIG
+from core.player import add_item, remove_item
 from core.state import PlayerState
 from server import delta as delta_proto
 from server.definitions import load_definitions
@@ -59,6 +60,7 @@ class GameServer:
         self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
         self.sessions: Dict[asyncio.StreamWriter, Session] = {}
         self.next_player_id = 1
+        self.chests: Dict[tuple[int, int], Dict[int, int]] = {}
 
     @property
     def players(self) -> List[PlayerState]:
@@ -75,6 +77,9 @@ class GameServer:
             npc = self.definitions.npcs[npc_id]
             return int(npc.get("x", 0)), int(npc.get("y", 0))
         return 0, 0
+
+    def _adjacent_chest_pos(self, player: PlayerState) -> Optional[tuple[int, int]]:
+        return world_logic.adjacent_tile_pos(self.world, player.x, player.y, world_logic.CHEST_TILE_ID)
 
     async def _send(self, writer: asyncio.StreamWriter, payload: Dict[str, object]) -> None:
         data = (json.dumps(payload) + NEWLINE).encode("utf-8")
@@ -383,6 +388,25 @@ class GameServer:
                     if not session.player or session.player_id is None:
                         continue
                     player = session.player
+                    chest_pos = self._adjacent_chest_pos(player)
+                    if chest_pos:
+                        chest = self.chests.setdefault(chest_pos, {})
+                        changes = []
+                        if chest:
+                            for item_id, count in list(chest.items()):
+                                new_total = add_item(player, item_id, count)
+                                if new_total is not None:
+                                    changes.append(delta_proto.op_inv_add(session.player_id, item_id, count))
+                            chest.clear()
+                        elif player.inventory:
+                            for item_id, count in list(player.inventory.items()):
+                                new_total = remove_item(player, item_id, count)
+                                if new_total is not None:
+                                    changes.append(delta_proto.op_inv_del(session.player_id, item_id, count))
+                                chest[item_id] = chest.get(item_id, 0) + count
+                        if changes:
+                            await self._broadcast_delta(changes)
+                        continue
                     if not world_logic.is_adjacent_to_quest(self.world, player.x, player.y):
                         continue
                     quest_result = quests_logic.apply_quest_interaction(player)

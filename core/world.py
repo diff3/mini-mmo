@@ -25,6 +25,7 @@ TILLED_TILE_ID = TILE_IDS["tilled_soil"]
 GROWING_TILE_ID = TILE_IDS["growing_crop"]
 GROWN_TILE_ID = TILE_IDS["grown_crop"]
 TREE_TILE_ID = TILE_IDS["tree"]
+SAPLING_TILE_ID = TILE_IDS["sapling"]
 WATER_TILE_ID = TILE_IDS["water"]
 BRIDGE_TILE_ID = TILE_IDS["bridge"]
 STONE_TILE_ID = TILE_IDS["stone"]
@@ -131,6 +132,10 @@ def is_choppable(tile_id: int) -> bool:
     return bool(TILE_PROPS.get(tile_id, {}).get("choppable", False))
 
 
+def is_mineable(tile_id: int) -> bool:
+    return bool(TILE_PROPS.get(tile_id, {}).get("mineable", False))
+
+
 def can_plant_tree(tile_id: int) -> bool:
     return bool(TILE_PROPS.get(tile_id, {}).get("plant_tree", False))
 
@@ -178,6 +183,15 @@ def adjacent_choppable_pos(world: WorldState, x: int, y: int) -> Optional[Tuple[
     return None
 
 
+def adjacent_tile_pos(world: WorldState, x: int, y: int, tile_id: int) -> Optional[Tuple[int, int]]:
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        nx, ny = x + dx, y + dy
+        if 0 <= nx < world.width and 0 <= ny < world.height:
+            if world.map_grid[ny][nx] == tile_id:
+                return nx, ny
+    return None
+
+
 def advance_growth(world: WorldState) -> List[Tuple[int, int, int]]:
     changes: List[Tuple[int, int, int]] = []
     for (gx, gy), remaining in list(world.growing_crops.items()):
@@ -189,4 +203,13 @@ def advance_growth(world: WorldState) -> List[Tuple[int, int, int]]:
             world.growing_crops.pop((gx, gy), None)
         else:
             world.growing_crops[(gx, gy)] = remaining
+    for (gx, gy), remaining in list(world.growing_trees.items()):
+        remaining -= 1
+        if remaining <= 0:
+            if get_tile(world, gx, gy) == SAPLING_TILE_ID:
+                set_tile(world, gx, gy, TREE_TILE_ID)
+                changes.append((gx, gy, TREE_TILE_ID))
+            world.growing_trees.pop((gx, gy), None)
+        else:
+            world.growing_trees[(gx, gy)] = remaining
     return changes

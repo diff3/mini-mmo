@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -13,24 +14,33 @@ from core.world import (
     GROUND_TILE_ID,
     GROWN_TILE_ID,
     GROWING_TILE_ID,
+    SAPLING_TILE_ID,
     TILLED_TILE_ID,
     TREE_TILE_ID,
+    WATER_TILE_ID,
+    BRIDGE_TILE_ID,
     adjacent_choppable_pos,
+    adjacent_tile_pos,
     can_plant_tree,
     get_tile,
     is_choppable,
+    is_mineable,
     set_tile,
 )
 
 TIMING_CFG = CONFIG["TIMING"]
 ITEM_IDS = CONFIG["ITEM_IDS"]
 ACTIONS_CFG = CONFIG["ACTIONS"]
+RESOURCES_CFG = CONFIG["RESOURCES"]
 
 ACTION_DURATIONS: Dict[str, int] = TIMING_CFG["action_durations"]
 # Use numeric IDs to keep core logic independent of rendering strings.
 CROP_GROWTH = int(TIMING_CFG["crop_growth_heartbeats"])
+TREE_GROWTH = int(TIMING_CFG["tree_growth_heartbeats"])
 WOOD_ITEM_ID = int(ITEM_IDS["wood"])
 WHEAT_ITEM_ID = int(ITEM_IDS["wheat"])
+SAPLING_ITEM_ID = int(ITEM_IDS["sapling"])
+STONE_ITEM_ID = int(ITEM_IDS["stone"])
 
 
 @dataclass
@@ -93,6 +103,23 @@ def _is_action_visible_chop(
     return bool(player and _is_adjacent_choppable(map_grid, player.x, player.y))
 
 
+def _is_action_visible_mine(
+    map_grid: List[List[int]],
+    player: Optional[PlayerState],
+    _: Dict[int, int],
+) -> bool:
+    if not player:
+        return False
+    height = len(map_grid)
+    width = len(map_grid[0]) if height else 0
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        nx, ny = player.x + dx, player.y + dy
+        if 0 <= nx < width and 0 <= ny < height:
+            if is_mineable(map_grid[ny][nx]):
+                return True
+    return False
+
+
 def _is_action_visible_plant_tree(
     map_grid: List[List[int]],
     player: Optional[PlayerState],
@@ -104,8 +131,27 @@ def _is_action_visible_plant_tree(
         row = map_grid[player.y]
         if 0 <= player.x < len(row):
             tile_id = row[player.x]
-            has_wood = inventory.get(WOOD_ITEM_ID, 0) >= 1
-            return has_wood and can_plant_tree(tile_id)
+            has_sapling = inventory.get(SAPLING_ITEM_ID, 0) >= 1
+            return has_sapling and can_plant_tree(tile_id)
+    return False
+
+
+def _is_action_visible_build_bridge(
+    map_grid: List[List[int]],
+    player: Optional[PlayerState],
+    inventory: Dict[int, int],
+) -> bool:
+    if not player:
+        return False
+    if inventory.get(WOOD_ITEM_ID, 0) < 2:
+        return False
+    height = len(map_grid)
+    width = len(map_grid[0]) if height else 0
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        nx, ny = player.x + dx, player.y + dy
+        if 0 <= nx < width and 0 <= ny < height:
+            if map_grid[ny][nx] == WATER_TILE_ID:
+                return True
     return False
 
 
@@ -115,6 +161,8 @@ VISIBILITY_CHECKS = {
     "harvest": _is_action_visible_harvest,
     "chop": _is_action_visible_chop,
     "plant_tree": _is_action_visible_plant_tree,
+    "mine_stone": _is_action_visible_mine,
+    "build_bridge": _is_action_visible_build_bridge,
 }
 
 
@@ -164,8 +212,8 @@ def _start_plant_tree(world: WorldState, player: PlayerState) -> ActionStartResu
     tile_id = get_tile(world, player.x, player.y)
     if not can_plant_tree(tile_id):
         return ActionStartResult(ok=False, message="Cannot plant tree here")
-    if not has_item(player, WOOD_ITEM_ID, 1):
-        return ActionStartResult(ok=False, message="Need wood to plant a tree")
+    if not has_item(player, SAPLING_ITEM_ID, 1):
+        return ActionStartResult(ok=False, message="Need a sapling to plant a tree")
     return ActionStartResult(ok=True, action_pos=(player.x, player.y))
 
 
@@ -176,12 +224,36 @@ def _start_chop(world: WorldState, player: PlayerState) -> ActionStartResult:
     return ActionStartResult(ok=True, action_pos=tree_pos)
 
 
+def _start_mine_stone(world: WorldState, player: PlayerState) -> ActionStartResult:
+    stone_pos = None
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        nx, ny = player.x + dx, player.y + dy
+        if 0 <= nx < world.width and 0 <= ny < world.height:
+            if is_mineable(get_tile(world, nx, ny)):
+                stone_pos = (nx, ny)
+                break
+    if not stone_pos:
+        return ActionStartResult(ok=False, message="No adjacent stone")
+    return ActionStartResult(ok=True, action_pos=stone_pos)
+
+
+def _start_build_bridge(world: WorldState, player: PlayerState) -> ActionStartResult:
+    if not has_item(player, WOOD_ITEM_ID, 2):
+        return ActionStartResult(ok=False, message="Need 2 wood to build a bridge")
+    water_pos = adjacent_tile_pos(world, player.x, player.y, WATER_TILE_ID)
+    if not water_pos:
+        return ActionStartResult(ok=False, message="No adjacent water")
+    return ActionStartResult(ok=True, action_pos=water_pos)
+
+
 START_HANDLERS = {
     "tile": _start_tile,
     "plant": _start_plant,
     "harvest": _start_harvest,
     "plant_tree": _start_plant_tree,
     "chop": _start_chop,
+    "mine_stone": _start_mine_stone,
+    "build_bridge": _start_build_bridge,
 }
 
 
@@ -232,11 +304,12 @@ def _complete_harvest(world: WorldState, player: PlayerState, result: ActionComp
 def _complete_plant_tree(world: WorldState, player: PlayerState, result: ActionCompleteResult) -> None:
     ax, ay = player.action_pos
     if can_plant_tree(get_tile(world, ax, ay)):
-        set_tile(world, ax, ay, TREE_TILE_ID)
-        result.tile_changes.append((ax, ay, TREE_TILE_ID))
-        new_total = remove_item(player, WOOD_ITEM_ID, 1)
+        set_tile(world, ax, ay, SAPLING_TILE_ID)
+        world.growing_trees[(ax, ay)] = TREE_GROWTH
+        result.tile_changes.append((ax, ay, SAPLING_TILE_ID))
+        new_total = remove_item(player, SAPLING_ITEM_ID, 1)
         if new_total is not None:
-            result.item_deltas.append(ItemDelta(item=WOOD_ITEM_ID, delta=-1, total=new_total))
+            result.item_deltas.append(ItemDelta(item=SAPLING_ITEM_ID, delta=-1, total=new_total))
         result.changed = True
 
 
@@ -245,12 +318,52 @@ def _complete_chop(world: WorldState, player: PlayerState, result: ActionComplet
     if is_choppable(get_tile(world, ax, ay)):
         set_tile(world, ax, ay, GROUND_TILE_ID)
         result.tile_changes.append((ax, ay, GROUND_TILE_ID))
-        new_total = add_item(player, WOOD_ITEM_ID, 1)
-        if new_total is not None:
-            result.item_deltas.append(ItemDelta(item=WOOD_ITEM_ID, delta=1, total=new_total))
+        wood_min = int(RESOURCES_CFG["chop_wood_min"])
+        wood_max = int(RESOURCES_CFG["chop_wood_max"])
+        sapling_max = int(RESOURCES_CFG["chop_sapling_max"])
+        wood_drop = max(0, wood_min)
+        if wood_max > wood_min:
+            wood_drop = random.randint(wood_min, wood_max)
+        if wood_drop:
+            new_total = add_item(player, WOOD_ITEM_ID, wood_drop)
+            if new_total is not None:
+                result.item_deltas.append(ItemDelta(item=WOOD_ITEM_ID, delta=wood_drop, total=new_total))
+        sapling_drop = random.randint(0, max(0, sapling_max))
+        if sapling_drop:
+            new_total = add_item(player, SAPLING_ITEM_ID, sapling_drop)
+            if new_total is not None:
+                result.item_deltas.append(ItemDelta(item=SAPLING_ITEM_ID, delta=sapling_drop, total=new_total))
         result.tree_removed_pos = (ax, ay)
         result.changed = True
     result.changed = True
+
+
+def _complete_mine_stone(world: WorldState, player: PlayerState, result: ActionCompleteResult) -> None:
+    ax, ay = player.action_pos
+    if is_mineable(get_tile(world, ax, ay)):
+        set_tile(world, ax, ay, GROUND_TILE_ID)
+        result.tile_changes.append((ax, ay, GROUND_TILE_ID))
+        stone_min = int(RESOURCES_CFG["mine_stone_min"])
+        stone_max = int(RESOURCES_CFG["mine_stone_max"])
+        stone_drop = max(0, stone_min)
+        if stone_max > stone_min:
+            stone_drop = random.randint(stone_min, stone_max)
+        if stone_drop:
+            new_total = add_item(player, STONE_ITEM_ID, stone_drop)
+            if new_total is not None:
+                result.item_deltas.append(ItemDelta(item=STONE_ITEM_ID, delta=stone_drop, total=new_total))
+        result.changed = True
+
+
+def _complete_build_bridge(world: WorldState, player: PlayerState, result: ActionCompleteResult) -> None:
+    ax, ay = player.action_pos
+    if get_tile(world, ax, ay) == WATER_TILE_ID:
+        set_tile(world, ax, ay, BRIDGE_TILE_ID)
+        result.tile_changes.append((ax, ay, BRIDGE_TILE_ID))
+        new_total = remove_item(player, WOOD_ITEM_ID, 2)
+        if new_total is not None:
+            result.item_deltas.append(ItemDelta(item=WOOD_ITEM_ID, delta=-2, total=new_total))
+        result.changed = True
 
 
 COMPLETE_HANDLERS = {
@@ -259,6 +372,8 @@ COMPLETE_HANDLERS = {
     "harvest": _complete_harvest,
     "plant_tree": _complete_plant_tree,
     "chop": _complete_chop,
+    "mine_stone": _complete_mine_stone,
+    "build_bridge": _complete_build_bridge,
 }
 
 

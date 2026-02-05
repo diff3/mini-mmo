@@ -9,6 +9,16 @@
       "id": 5200,
       "name": "wood",
       "category": "material"
+    },
+    {
+      "id": 5300,
+      "name": "sapling",
+      "category": "material"
+    },
+    {
+      "id": 5400,
+      "name": "stone",
+      "category": "material"
     }
   ]
 }

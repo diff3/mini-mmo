@@ -40,6 +40,12 @@ TILES = {
         "choppable": True,
         "render": {"ascii": "T"},
     },
+    1210: {
+        "name": "sapling",
+        "category": "tree",
+        "walkable": True,
+        "render": {"ascii": "t"},
+    },
     2000: {
         "name": "water",
         "category": "water",
@@ -56,6 +62,7 @@ TILES = {
         "name": "stone",
         "category": "rock",
         "walkable": False,
+        "mineable": True,
         "render": {"ascii": "o"},
     },
     3100: {
@@ -92,6 +99,16 @@ ITEMS = {
         "category": "material",
         "render": {"ascii": "w"},
     },
+    5300: {
+        "name": "sapling",
+        "category": "material",
+        "render": {"ascii": "s"},
+    },
+    5400: {
+        "name": "stone",
+        "category": "material",
+        "render": {"ascii": "o"},
+    },
 }
 
 ITEM_IDS = {item["name"]: item_id for item_id, item in ITEMS.items()}
@@ -125,8 +142,18 @@ CONFIG = {
             "harvest": 1,
             "chop": 2,
             "plant_tree": 2,
+            "mine_stone": 2,
+            "build_bridge": 2,
         },
         "crop_growth_heartbeats": 3,
+        "tree_growth_heartbeats": 4,
+    },
+    "RESOURCES": {
+        "chop_wood_min": 1,
+        "chop_wood_max": 2,
+        "chop_sapling_max": 2,
+        "mine_stone_min": 1,
+        "mine_stone_max": 2,
     },
     "PLAYER": {
         "colors": ["red", "green", "yellow", "blue", "cyan", "magenta", "white"],
@@ -146,13 +173,15 @@ CONFIG = {
         "npc_pos": (2, 2),
     },
     "ACTIONS": {
-        "order": ["tile", "plant", "harvest", "chop", "plant_tree"],
+        "order": ["tile", "plant", "harvest", "chop", "plant_tree", "mine_stone", "build_bridge"],
         "ids": {
             "tile": 7100,
             "plant": 7110,
             "harvest": 7120,
             "chop": 7130,
             "plant_tree": 7140,
+            "mine_stone": 7150,
+            "build_bridge": 7160,
         },
         "menu_keys": {
             "tile": "1",
@@ -160,6 +189,8 @@ CONFIG = {
             "harvest": "3",
             "chop": "4",
             "plant_tree": "5",
+            "mine_stone": "6",
+            "build_bridge": "7",
         },
     },
     "ACTION_IDS": {},
@@ -178,6 +209,8 @@ CONFIG = {
             "harvest": "harvest",
             "chop": "chop tree",
             "plant_tree": "plant tree",
+            "mine_stone": "mine stone",
+            "build_bridge": "build bridge",
         },
         "move_hint": "WASD/arrows to move",
     },

@@ -34,3 +34,4 @@ class WorldState:
     map_grid: List[List[int]]
     quest_pos: Tuple[int, int]
     growing_crops: Dict[Tuple[int, int], int] = field(default_factory=dict)
+    growing_trees: Dict[Tuple[int, int], int] = field(default_factory=dict)

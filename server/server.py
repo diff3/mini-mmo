@@ -30,11 +30,11 @@ ACTION_NAMES = CONFIG["ACTION_NAMES"]
 
 HEARTBEAT_INTERVAL = float(TIMING_CFG["heartbeat_interval_s"])
 
-PLAYER_STORE_PATH = Path("players.json")
-WORLD_DEF_PATH = Path("world.json")
-NPC_DEF_PATH = Path("npcs.json")
-QUEST_DEF_PATH = Path("quests.json")
-ITEM_DEF_PATH = Path("items.json")
+PLAYER_STORE_PATH = Path("data/players.json")
+WORLD_DEF_PATH = Path("data/world.json")
+NPC_DEF_PATH = Path("data/npcs.json")
+QUEST_DEF_PATH = Path("data/quests.json")
+ITEM_DEF_PATH = Path("data/items.json")
 
 
 @dataclass
@@ -54,6 +54,7 @@ class GameServer:
     def __init__(self, host: str = "0.0.0.0", port: int = 7777) -> None:
         self.host = host
         self.port = port
+        PLAYER_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.definitions = load_definitions(WORLD_DEF_PATH, NPC_DEF_PATH, QUEST_DEF_PATH, ITEM_DEF_PATH)
         self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
         self.sessions: Dict[asyncio.StreamWriter, Session] = {}

@@ -1,1 +1,1 @@
-{"Kaligula": {"color": "yellow", "x": 10, "y": 4, "inventory": {}, "quests": {"9000": "done"}}, "Tugore": {"color": "red", "x": 20, "y": 9, "inventory": {"wheat": 2}, "quests": {"wheat_quest": "done"}}}
+{"Tugore": {"color": "red", "x": 13, "y": 3, "inventory": {}, "quests": {"9000": "active"}}}

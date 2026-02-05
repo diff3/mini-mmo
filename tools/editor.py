@@ -207,11 +207,124 @@ def _build_replace_lines(
     lines = ["REPLACE MODE", f"Slot: {slot_index if slot_index is not None else '-'}", f"Category: {category.upper()}"]
     if entity_id is not None:
         lines.append(f"Selected: {entity_id} ({entity_name})")
-        lines.append("[ / ] change   Enter confirm   Esc cancel")
+        lines.append("[ / ] change   / = search   - = catalog")
+        lines.append("Enter confirm   Esc cancel")
     else:
         lines.append("Selected: (none)")
-        lines.append("Press 0-9 to select slot   Esc cancel")
+        lines.append("Press 0-9 to select slot   / = search   - = catalog")
+        lines.append("Esc cancel")
     return lines
+
+
+def _all_entities(
+    npcs: Dict[int, Dict[str, object]],
+    quests: Dict[int, Dict[str, object]],
+    items: Dict[int, Dict[str, object]],
+) -> List[Tuple[str, int, str]]:
+    results: List[Tuple[str, int, str]] = []
+    for tile_id, tile in sorted(TILES.items()):
+        results.append(("tile", tile_id, str(tile.get("name", tile_id))))
+    for npc_id, npc in sorted(npcs.items()):
+        results.append(("npc", npc_id, str(npc.get("name", npc_id))))
+    for quest_id, quest in sorted(quests.items()):
+        results.append(("quest", quest_id, str(quest.get("name", quest_id))))
+    for item_id, item in sorted(items.items()):
+        results.append(("item", item_id, str(item.get("name", item_id))))
+    return results
+
+
+def _search_entities(
+    query: str,
+    npcs: Dict[int, Dict[str, object]],
+    quests: Dict[int, Dict[str, object]],
+    items: Dict[int, Dict[str, object]],
+) -> List[Tuple[str, int, str]]:
+    if not query:
+        return _all_entities(npcs, quests, items)
+    needle = query.lower()
+    results: List[Tuple[str, int, str]] = []
+    for kind, entity_id, name in _all_entities(npcs, quests, items):
+        if needle in str(entity_id) or needle in name.lower():
+            results.append((kind, entity_id, name))
+    return results
+
+
+def _find_entity_index(
+    kind: str,
+    entity_id: int,
+    npcs: Dict[int, Dict[str, object]],
+    quests: Dict[int, Dict[str, object]],
+    items: Dict[int, Dict[str, object]],
+) -> Optional[int]:
+    entity_list = _entities_for(kind, npcs, quests, items)
+    for index, (candidate_id, _) in enumerate(entity_list):
+        if candidate_id == entity_id:
+            return index
+    return None
+
+
+def _build_search_lines(
+    slot_index: Optional[int],
+    query: str,
+    results: List[Tuple[str, int, str]],
+    selected_index: int,
+) -> List[str]:
+    lines = ["SEARCH MODE", f"Slot: {slot_index if slot_index is not None else '-'}", f"Search: {query}"]
+    lines.append("/ = search   - = catalog   [ ] = step")
+    lines.append("Up/Down or [ ] move   Enter select   Esc cancel")
+    if not results:
+        lines.append("(no matches)")
+        return lines
+    for idx, (kind, entity_id, name) in enumerate(results):
+        prefix = ">" if idx == selected_index else " "
+        lines.append(f"{prefix} {entity_id}  {name}  {kind.upper()}")
+    return lines
+
+
+def _build_catalog_lines(
+    slot_index: Optional[int],
+    entries: List[Tuple[bool, str, Optional[Tuple[str, int, str]]]],
+    selected_index: int,
+) -> List[str]:
+    lines = ["CATALOG MODE", f"Slot: {slot_index if slot_index is not None else '-'}"]
+    lines.append("/ = search   - = catalog   [ ] = step")
+    lines.append("Up/Down or [ ] move   Enter select   Esc cancel")
+    if not entries:
+        lines.append("(empty)")
+        return lines
+    entry_counter = 0
+    for is_header, label, payload in entries:
+        if is_header:
+            lines.append(label)
+            continue
+        prefix = ">" if entry_counter == selected_index else " "
+        if payload:
+            _, entity_id, name = payload
+            lines.append(f"{prefix} {entity_id}  {name}")
+        entry_counter += 1
+    return lines
+
+
+def _build_catalog_entries(
+    npcs: Dict[int, Dict[str, object]],
+    quests: Dict[int, Dict[str, object]],
+    items: Dict[int, Dict[str, object]],
+) -> List[Tuple[bool, str, Optional[Tuple[str, int, str]]]]:
+    entries: List[Tuple[bool, str, Optional[Tuple[str, int, str]]]] = []
+    groups = [
+        ("tile", "TILES"),
+        ("npc", "NPCS"),
+        ("quest", "QUESTS"),
+        ("item", "ITEMS"),
+    ]
+    for kind, label in groups:
+        items_list = _entities_for(kind, npcs, quests, items)
+        if not items_list:
+            continue
+        entries.append((True, f"[{label}]", None))
+        for entity_id, name in items_list:
+            entries.append((False, "", (kind, entity_id, name)))
+    return entries
 
 
 def _render(
@@ -273,6 +386,10 @@ def _editor_loop(stdscr: "curses._CursesWindow") -> None:
     replace_slot: Optional[int] = None
     replace_category = "tile"
     replace_index = 0
+    replace_submode = "replace"
+    search_query = ""
+    search_index = 0
+    catalog_index = 0
 
     move_keys = _build_move_keys()
     ui_keys = _build_ui_keys()
@@ -281,13 +398,25 @@ def _editor_loop(stdscr: "curses._CursesWindow") -> None:
         npc_positions = [(int(npc.get("x", 0)), int(npc.get("y", 0))) for npc in npcs.values()]
 
         if replace_mode:
-            entity_list = _entities_for(replace_category, npcs, quests, items)
-            if entity_list:
-                replace_index = _clamp(replace_index, 0, len(entity_list) - 1)
-                entity_id, entity_name = entity_list[replace_index]
+            if replace_submode == "search":
+                results = _search_entities(search_query, npcs, quests, items)
+                if results:
+                    search_index = _clamp(search_index, 0, len(results) - 1)
+                info_lines = _build_search_lines(replace_slot, search_query, results, search_index)
+            elif replace_submode == "catalog":
+                entries = _build_catalog_entries(npcs, quests, items)
+                entry_payloads = [payload for is_header, _, payload in entries if not is_header and payload]
+                if entry_payloads:
+                    catalog_index = _clamp(catalog_index, 0, len(entry_payloads) - 1)
+                info_lines = _build_catalog_lines(replace_slot, entries, catalog_index)
             else:
-                entity_id, entity_name = None, ""
-            info_lines = _build_replace_lines(replace_slot, replace_category, entity_id, entity_name)
+                entity_list = _entities_for(replace_category, npcs, quests, items)
+                if entity_list:
+                    replace_index = _clamp(replace_index, 0, len(entity_list) - 1)
+                    entity_id, entity_name = entity_list[replace_index]
+                else:
+                    entity_id, entity_name = None, ""
+                info_lines = _build_replace_lines(replace_slot, replace_category, entity_id, entity_name)
         else:
             info_lines = _build_info_lines(
                 cursor_x,
@@ -320,12 +449,85 @@ def _editor_loop(stdscr: "curses._CursesWindow") -> None:
         if key == curses.KEY_BACKSPACE:
             key = 127
 
+        if replace_mode and replace_submode == "search":
+            # Search sub-mode input flow.
+            if key == 27:
+                replace_submode = "replace"
+                search_query = ""
+                search_index = 0
+                continue
+            if key in (10, 13):
+                results = _search_entities(search_query, npcs, quests, items)
+                if results:
+                    search_index = _clamp(search_index, 0, len(results) - 1)
+                    kind, entity_id, _ = results[search_index]
+                    index = _find_entity_index(kind, entity_id, npcs, quests, items)
+                    if index is not None:
+                        replace_category = kind
+                        replace_index = index
+                replace_submode = "replace"
+                continue
+            if key in (8, 127):
+                search_query = search_query[:-1]
+                search_index = 0
+                continue
+            if key in (curses.KEY_UP, curses.KEY_DOWN):
+                results = _search_entities(search_query, npcs, quests, items)
+                if results:
+                    delta = -1 if key == curses.KEY_UP else 1
+                    search_index = (search_index + delta) % len(results)
+                continue
+            if 32 <= key <= 126:
+                ch = chr(key)
+                if ch in {"[", "]"}:
+                    results = _search_entities(search_query, npcs, quests, items)
+                    if results:
+                        delta = -1 if ch == "[" else 1
+                        search_index = (search_index + delta) % len(results)
+                    continue
+                search_query += ch
+                search_index = 0
+            continue
+
+        if replace_mode and replace_submode == "catalog":
+            # Catalog sub-mode input flow.
+            if key == 27:
+                replace_submode = "replace"
+                continue
+            entries = _build_catalog_entries(npcs, quests, items)
+            entry_payloads = [payload for is_header, _, payload in entries if not is_header and payload]
+            if key in (10, 13):
+                if entry_payloads:
+                    catalog_index = _clamp(catalog_index, 0, len(entry_payloads) - 1)
+                    kind, entity_id, _ = entry_payloads[catalog_index]
+                    index = _find_entity_index(kind, entity_id, npcs, quests, items)
+                    if index is not None:
+                        replace_category = kind
+                        replace_index = index
+                replace_submode = "replace"
+                continue
+            if key in (curses.KEY_UP, curses.KEY_DOWN):
+                if entry_payloads:
+                    delta = -1 if key == curses.KEY_UP else 1
+                    catalog_index = (catalog_index + delta) % len(entry_payloads)
+                continue
+            if 32 <= key <= 126:
+                ch = chr(key)
+                if ch in {"[", "]"} and entry_payloads:
+                    delta = -1 if ch == "[" else 1
+                    catalog_index = (catalog_index + delta) % len(entry_payloads)
+                continue
+
         intent = map_key_to_intent(key, ui_keys, move_keys)
         if intent and intent.type == "ESCAPE":
             if replace_mode:
                 # Replace mode cancel.
-                replace_mode = False
-                replace_slot = None
+                if replace_submode != "replace":
+                    replace_submode = "replace"
+                else:
+                    replace_mode = False
+                    replace_slot = None
+                    replace_submode = "replace"
                 continue
             break
 
@@ -336,6 +538,17 @@ def _editor_loop(stdscr: "curses._CursesWindow") -> None:
                 if replace_slot is None and ch.isdigit():
                     replace_slot = int(ch)
                     replace_index = 0
+                    continue
+                if ch == "/":
+                    # Search sub-mode entry.
+                    replace_submode = "search"
+                    search_query = ""
+                    search_index = 0
+                    continue
+                if ch == "-":
+                    # Catalog sub-mode entry.
+                    replace_submode = "catalog"
+                    catalog_index = 0
                     continue
                 if ch in {"[", "]"}:
                     entity_list = _entities_for(replace_category, npcs, quests, items)

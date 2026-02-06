@@ -86,6 +86,14 @@ def op_chat(sender: str, text: str) -> Dict[str, object]:
     return {"op": "CHAT", "from": sender, "text": text}
 
 
+def op_chest_open(x: int, y: int, items: Dict[int, int]) -> Dict[str, object]:
+    return {"op": "CHEST_OPEN", "x": x, "y": y, "items": items}
+
+
+def op_chest_set(x: int, y: int, items: Dict[int, int]) -> Dict[str, object]:
+    return {"op": "CHEST_SET", "x": x, "y": y, "items": items}
+
+
 def build_delta(tick: int, changes: List[Dict[str, object]]) -> Dict[str, object]:
     return {"op": OP_DELTA, "tick": tick, "changes": changes}
 

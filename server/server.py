@@ -14,6 +14,7 @@ from core import world as world_logic
 from core.config import CONFIG
 from core.player import add_item, remove_item
 from core.state import PlayerState
+from core.world import GROWING_TILE_ID, SAPLING_TILE_ID
 from server import delta as delta_proto
 from server.definitions import load_definitions
 from server.persistence import coerce_inventory, coerce_quests, load_player_record, save_player_record
@@ -58,6 +59,15 @@ class GameServer:
         PLAYER_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.definitions = load_definitions(WORLD_DEF_PATH, NPC_DEF_PATH, QUEST_DEF_PATH, ITEM_DEF_PATH)
         self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
+        # Register pre-placed growables so they advance under the same heartbeat timing.
+        crop_growth = int(TIMING_CFG["crop_growth_heartbeats"])
+        tree_growth = int(TIMING_CFG.get("tree_growth_heartbeats", 0))
+        for y, row in enumerate(self.world.map_grid):
+            for x, tile_id in enumerate(row):
+                if tile_id == GROWING_TILE_ID:
+                    self.world.growing_crops[(x, y)] = crop_growth
+                elif tile_id == SAPLING_TILE_ID and tree_growth > 0:
+                    self.world.growing_trees[(x, y)] = tree_growth
         self.sessions: Dict[asyncio.StreamWriter, Session] = {}
         self.next_player_id = 1
         self.chests: Dict[tuple[int, int], Dict[int, int]] = {}
@@ -360,6 +370,8 @@ class GameServer:
                     action_id = int(msg.get("action", 0))
                     action = ACTION_NAMES.get(action_id)
                     if not action or actions_logic.action_duration(action) is None:
+                        # Always return a clear error when the client selects an invalid action.
+                        await self._send_delta(session, [delta_proto.op_chat("SERVER", "Invalid action")])
                         continue
                     player = session.player
                     if player.action_remaining > 0:
@@ -384,6 +396,53 @@ class GameServer:
                     changes.append(delta_proto.op_player_busy(session.player_id, True))
                     await self._broadcast_delta(changes)
 
+                elif mtype == "CHEST_MOVE":
+                    if not session.player or session.player_id is None:
+                        continue
+                    player = session.player
+                    try:
+                        chest_x = int(msg.get("x", 0))
+                        chest_y = int(msg.get("y", 0))
+                        item_id = int(msg.get("item", 0))
+                        amount = int(msg.get("n", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    source = str(msg.get("from", ""))
+                    if amount <= 0:
+                        continue
+                    chest_pos = (chest_x, chest_y)
+                    if self._adjacent_chest_pos(player) != chest_pos:
+                        await self._send_delta(session, [delta_proto.op_chat("SERVER", "No chest nearby")])
+                        continue
+                    chest = self.chests.setdefault(chest_pos, {})
+                    changes = []
+                    if source == "player":
+                        available = player.inventory.get(item_id, 0)
+                        if available <= 0:
+                            await self._send_delta(session, [delta_proto.op_chat("SERVER", "Item not in inventory")])
+                            continue
+                        move_amount = min(amount, available)
+                        new_total = remove_item(player, item_id, move_amount)
+                        if new_total is not None:
+                            changes.append(delta_proto.op_inv_del(session.player_id, item_id, move_amount))
+                        chest[item_id] = chest.get(item_id, 0) + move_amount
+                    elif source == "chest":
+                        available = chest.get(item_id, 0)
+                        if available <= 0:
+                            await self._send_delta(session, [delta_proto.op_chat("SERVER", "Item not in chest")])
+                            continue
+                        move_amount = min(amount, available)
+                        chest[item_id] = available - move_amount
+                        if chest[item_id] <= 0:
+                            chest.pop(item_id, None)
+                        new_total = add_item(player, item_id, move_amount)
+                        if new_total is not None:
+                            changes.append(delta_proto.op_inv_add(session.player_id, item_id, move_amount))
+                    else:
+                        continue
+                    changes.append(delta_proto.op_chest_set(chest_x, chest_y, dict(chest)))
+                    await self._broadcast_delta(changes)
+
                 elif mtype == "INTERACT":
                     if not session.player or session.player_id is None:
                         continue
@@ -391,21 +450,8 @@ class GameServer:
                     chest_pos = self._adjacent_chest_pos(player)
                     if chest_pos:
                         chest = self.chests.setdefault(chest_pos, {})
-                        changes = []
-                        if chest:
-                            for item_id, count in list(chest.items()):
-                                new_total = add_item(player, item_id, count)
-                                if new_total is not None:
-                                    changes.append(delta_proto.op_inv_add(session.player_id, item_id, count))
-                            chest.clear()
-                        elif player.inventory:
-                            for item_id, count in list(player.inventory.items()):
-                                new_total = remove_item(player, item_id, count)
-                                if new_total is not None:
-                                    changes.append(delta_proto.op_inv_del(session.player_id, item_id, count))
-                                chest[item_id] = chest.get(item_id, 0) + count
-                        if changes:
-                            await self._broadcast_delta(changes)
+                        cx, cy = chest_pos
+                        await self._send_delta(session, [delta_proto.op_chest_open(cx, cy, dict(chest))])
                         continue
                     if not world_logic.is_adjacent_to_quest(self.world, player.x, player.y):
                         continue

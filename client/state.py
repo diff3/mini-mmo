@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -36,3 +36,5 @@ class ClientState:
     item_defs: Dict[int, Dict[str, object]] = field(default_factory=dict)
     primary_quest_id: Optional[int] = None
     inventory: Dict[int, int] = field(default_factory=dict)
+    chest_pos: Optional[Tuple[int, int]] = None
+    chest_inventory: Dict[int, int] = field(default_factory=dict)

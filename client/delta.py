@@ -149,6 +149,16 @@ def apply_changes(state: ClientState, changes: List[Dict[str, object]]) -> List[
             text = str(change.get("text", ""))
             if text:
                 chat_lines.append(_format_chat(sender, text))
+        elif op == "CHEST_OPEN":
+            x = int(change.get("x", 0))
+            y = int(change.get("y", 0))
+            state.chest_pos = (x, y)
+            state.chest_inventory = coerce_inventory(change.get("items"))
+        elif op == "CHEST_SET":
+            x = int(change.get("x", 0))
+            y = int(change.get("y", 0))
+            if state.chest_pos == (x, y):
+                state.chest_inventory = coerce_inventory(change.get("items"))
     return chat_lines
 
 
@@ -183,6 +193,8 @@ def apply_snapshot(state: ClientState, payload: Dict[str, object]) -> List[str]:
         state.quest_status = local_player.quest
         state.inventory = dict(local_player.inventory)
     state.logged_in = True
+    state.chest_pos = None
+    state.chest_inventory = {}
     # Apply any trailing deltas so the snapshot is immediately consistent with the latest tick.
     changes = payload.get("changes") if isinstance(payload.get("changes"), list) else []
     return apply_changes(state, changes)

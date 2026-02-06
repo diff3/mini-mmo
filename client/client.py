@@ -207,6 +207,10 @@ async def curses_loop(
     menu_open = False
     journal_open = False
     inventory_open = False
+    chest_focus = "player"
+    chest_inv_index = 0
+    chest_box_index = 0
+    last_chest_pos: Optional[Tuple[int, int]] = None
 
     while True:
         async with lock:
@@ -227,6 +231,8 @@ async def curses_loop(
                 item_defs=dict(state.item_defs),
                 primary_quest_id=state.primary_quest_id,
                 inventory=dict(state.inventory),
+                chest_pos=state.chest_pos,
+                chest_inventory=dict(state.chest_inventory),
             )
 
         status = "Connecting..."
@@ -238,14 +244,43 @@ async def curses_loop(
                 f"Players: {len(snapshot.players)}"
             )
 
-        height, _ = stdscr.getmaxyx()
+        height, width = stdscr.getmaxyx()
         log_height = max(0, height - 2)
 
         local_player = snapshot.players.get(snapshot.local_player_id)
-        menu_actions = actions_logic.available_actions(snapshot.map_grid, local_player, snapshot.inventory)
+        # Always show the full action list; server-side validation provides error feedback.
+        menu_actions = actions_logic.action_order()
         map_width = int(snapshot.world_def.get("width", 0)) if snapshot.world_def else 0
         if not map_width and snapshot.map_grid:
             map_width = len(snapshot.map_grid[0])
+        info_width = max(0, width - (map_width + 2))
+        chest_pos = snapshot.chest_pos
+        chest_open = chest_pos is not None
+        if chest_pos != last_chest_pos:
+            chest_focus = "player"
+            chest_inv_index = 0
+            chest_box_index = 0
+            last_chest_pos = chest_pos
+            if chest_open:
+                input_mode = False
+                menu_open = False
+                journal_open = False
+                inventory_open = False
+        player_items: List[Tuple[int, str, int]] = []
+        chest_items: List[Tuple[int, str, int]] = []
+        if chest_open:
+            for item_id, count in snapshot.inventory.items():
+                if count <= 0:
+                    continue
+                name = snapshot.item_defs.get(item_id, {}).get("name", str(item_id))
+                player_items.append((item_id, str(name), count))
+            for item_id, count in snapshot.chest_inventory.items():
+                if count <= 0:
+                    continue
+                name = snapshot.item_defs.get(item_id, {}).get("name", str(item_id))
+                chest_items.append((item_id, str(name), count))
+            player_items.sort(key=lambda entry: entry[0])
+            chest_items.sort(key=lambda entry: entry[0])
         npc_positions: List[Tuple[int, int]] = []
         for npc in snapshot.npc_defs.values():
             try:
@@ -259,9 +294,62 @@ async def curses_loop(
         if quest_id is not None:
             quest_desc = str(snapshot.quest_defs.get(quest_id, {}).get("description", ""))
 
-        if menu_open:
-            info_lines = ["Action menu:"] + build_menu_entries(menu_actions) + [
-                f"Press number to select, {UI_KEYS['escape']} to close",
+        if chest_open:
+            left_width = max(1, info_width // 2)
+            gap = 2
+            right_width = max(0, info_width - left_width - gap)
+
+            def format_columns(left: str, right: str) -> str:
+                if right_width <= 0:
+                    return left
+                return f"{left.ljust(left_width)}{' ' * gap}{right}"
+
+            if player_items:
+                chest_inv_index = min(chest_inv_index, len(player_items) - 1)
+            else:
+                chest_inv_index = 0
+            if chest_items:
+                chest_box_index = min(chest_box_index, len(chest_items) - 1)
+            else:
+                chest_box_index = 0
+
+            def format_entry(
+                items: List[Tuple[int, str, int]],
+                index: int,
+                selected: int,
+                focused: bool,
+            ) -> str:
+                if not items:
+                    prefix = ">" if focused and selected == 0 else " "
+                    return f"{prefix} (empty)" if index == 0 else ""
+                if index >= len(items):
+                    return ""
+                _, name, count = items[index]
+                prefix = ">" if focused and index == selected else " "
+                return f"{prefix} {name} x{count}"
+
+            left_title = "Inventory" + (" *" if chest_focus == "player" else "")
+            right_title = "Chest" + (" *" if chest_focus == "chest" else "")
+            info_lines = [format_columns(left_title, right_title)]
+            rows = max(len(player_items), len(chest_items), 1)
+            for idx in range(rows):
+                left_text = format_entry(
+                    player_items,
+                    idx,
+                    chest_inv_index,
+                    chest_focus == "player",
+                )
+                right_text = format_entry(
+                    chest_items,
+                    idx,
+                    chest_box_index,
+                    chest_focus == "chest",
+                )
+                info_lines.append(format_columns(left_text, right_text))
+            info_lines.append(" ")
+            info_lines.append("Space switch | Enter move | Esc close")
+        elif menu_open:
+            info_lines = ["Action menu:"] + build_menu_entries(menu_actions) + [f"Press number to select, {UI_KEYS['escape']} to close",
             ]
         elif inventory_open:
             items = [
@@ -283,6 +371,10 @@ async def curses_loop(
         else:
             info_lines = snapshot.chat[-log_height:]
 
+        prompt_line = build_prompt(input_mode, chat_input)
+        if chest_open:
+            prompt_line = "Chest: Space switch, Enter move, Esc close"
+
         view_state = ViewState(
             map_grid=snapshot.map_grid,
             map_width=map_width,
@@ -292,7 +384,7 @@ async def curses_loop(
             quest_status=snapshot.quest_status,
             status_line=status,
             info_lines=info_lines,
-            prompt_line=build_prompt(input_mode, chat_input),
+            prompt_line=prompt_line,
         )
         view.render(view_state)
 
@@ -311,6 +403,11 @@ async def curses_loop(
             continue
 
         if intent.type == "ESCAPE":
+            if chest_open:
+                async with lock:
+                    state.chest_pos = None
+                    state.chest_inventory = {}
+                continue
             if menu_open:
                 menu_open = False
                 continue
@@ -334,6 +431,52 @@ async def curses_loop(
                 continue
             if intent.type == "CHAR" and intent.payload:
                 chat_input += str(intent.payload["ch"])
+                continue
+            continue
+
+        if chest_open:
+            if intent.type == "MOVE" and intent.payload:
+                dy = int(intent.payload["dy"])
+                if dy < 0:
+                    if chest_focus == "player":
+                        chest_inv_index = max(0, chest_inv_index - 1)
+                    else:
+                        chest_box_index = max(0, chest_box_index - 1)
+                elif dy > 0:
+                    if chest_focus == "player":
+                        if player_items:
+                            chest_inv_index = min(len(player_items) - 1, chest_inv_index + 1)
+                    else:
+                        if chest_items:
+                            chest_box_index = min(len(chest_items) - 1, chest_box_index + 1)
+                continue
+            if intent.type == "CHAR" and intent.payload:
+                key_chr = str(intent.payload["ch"])
+                if key_chr == " ":
+                    chest_focus = "chest" if chest_focus == "player" else "player"
+                continue
+            if intent.type == "ENTER" and chest_pos and snapshot.logged_in:
+                if chest_focus == "player":
+                    items = player_items
+                    index = chest_inv_index
+                    source = "player"
+                else:
+                    items = chest_items
+                    index = chest_box_index
+                    source = "chest"
+                if items and 0 <= index < len(items):
+                    item_id, _, count = items[index]
+                    await send_json(
+                        writer,
+                        {
+                            "type": "CHEST_MOVE",
+                            "x": chest_pos[0],
+                            "y": chest_pos[1],
+                            "item": item_id,
+                            "n": count,
+                            "from": source,
+                        },
+                    )
                 continue
             continue
 

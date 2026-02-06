@@ -144,6 +144,7 @@ def apply_changes(state: ClientState, changes: List[Dict[str, object]]) -> List[
                 state.quest_status = state_value
                 if quest_id:
                     state.primary_quest_id = quest_id
+                    state.quest_states[quest_id] = state_value
         elif op == "CHAT":
             sender = str(change.get("from", "SERVER"))
             text = str(change.get("text", ""))
@@ -200,6 +201,7 @@ def apply_snapshot(state: ClientState, payload: Dict[str, object]) -> List[str]:
     state.chest_pos = None
     state.chest_inventory = {}
     state.dog_pos = None
+    state.quest_states = {}
     # Apply any trailing deltas so the snapshot is immediately consistent with the latest tick.
     changes = payload.get("changes") if isinstance(payload.get("changes"), list) else []
     return apply_changes(state, changes)

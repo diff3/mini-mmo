@@ -26,7 +26,7 @@ class ViewState:
     map_grid: List[List[int]]
     map_width: int
     players: Dict[int, PlayerInfo]
-    npc_positions: List[Tuple[int, int]]
+    npc_markers: List[Tuple[int, int, str]]
     dog_pos: Optional[Tuple[int, int]]
     local_name: str
     quest_status: str
@@ -115,16 +115,9 @@ class AsciiView:
             row_text = "".join(TILE_RENDER.get(tile_id, DEFAULT_TILE_CHAR) for tile_id in row[:map_width])
             _safe_addstr(self.stdscr, y, 0, row_text)
 
-        quest_icon = NPC_SYMBOLS["active"]
-        if view_state.quest_status == "available":
-            quest_icon = NPC_SYMBOLS["available"]
-        elif view_state.quest_status == "ready":
-            quest_icon = NPC_SYMBOLS["ready"]
-        elif view_state.quest_status == "done":
-            quest_icon = NPC_SYMBOLS["done"]
-        for qx, qy in view_state.npc_positions:
+        for qx, qy, symbol in view_state.npc_markers:
             if 0 <= qy < map_height and 0 <= qx < map_width:
-                _safe_addch(self.stdscr, qy, qx, quest_icon)
+                _safe_addch(self.stdscr, qy, qx, symbol)
 
         for player in view_state.players.values():
             if 0 <= player.y < map_height and 0 <= player.x < map_width:
@@ -135,7 +128,7 @@ class AsciiView:
         if view_state.dog_pos:
             dx, dy = view_state.dog_pos
             if 0 <= dy < map_height and 0 <= dx < map_width:
-                _safe_addch(self.stdscr, dy, dx, "h")
+                _safe_addch(self.stdscr, dy, dx, "d")
 
         if info_width > 0:
             _safe_addstr(self.stdscr, 0, info_x, " " * info_width)

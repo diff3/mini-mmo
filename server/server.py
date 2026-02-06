@@ -33,6 +33,7 @@ ACTION_NAMES = CONFIG["ACTION_NAMES"]
 
 HEARTBEAT_INTERVAL = float(TIMING_CFG["heartbeat_interval_s"])
 DOG_MOVE_INTERVAL = 5
+DOG_DIRECTIONS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 PLAYER_STORE_PATH = Path("data/players.json")
 WORLD_DEF_PATH = Path("data/world.json")
@@ -63,6 +64,7 @@ class GameServer:
         self.quest_prev = self._build_quest_prev_map()
         self.start_quest_id = self._find_start_quest_id()
         self.sessions: Dict[asyncio.StreamWriter, Session] = {}
+        self.npc_positions = self._collect_npc_positions()
         self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
         self.dog_pos = self._find_dog_spawn()
         self.dog_tick = 0
@@ -94,10 +96,31 @@ class GameServer:
             return int(npc.get("x", 0)), int(npc.get("y", 0))
         return 0, 0
 
+    def _collect_npc_positions(self) -> List[tuple[int, int]]:
+        positions: List[tuple[int, int]] = []
+        for npc in self.definitions.npcs.values():
+            try:
+                x = int(npc.get("x", -1))
+                y = int(npc.get("y", -1))
+            except (TypeError, ValueError):
+                continue
+            positions.append((x, y))
+        return positions
+
+    def _is_npc_blocked(self, x: int, y: int) -> bool:
+        return any(nx == x and ny == y for nx, ny in self.npc_positions)
+
     def _find_dog_spawn(self) -> tuple[int, int]:
         for y in range(self.world.height):
             for x in range(self.world.width):
-                if not world_logic.is_blocked(self.world, x, y, self.players):
+                if not world_logic.is_blocked(self.world, x, y, self.players) and not self._is_npc_blocked(x, y):
+                    return x, y
+        return 0, 0
+
+    def _find_spawn(self) -> tuple[int, int]:
+        for y in range(self.world.height):
+            for x in range(self.world.width):
+                if not world_logic.is_blocked(self.world, x, y, self.players) and not self._is_npc_blocked(x, y):
                     return x, y
         return 0, 0
 
@@ -126,6 +149,10 @@ class GameServer:
     def _active_quest_id(self, player: PlayerState) -> Optional[int]:
         active_ids = [qid for qid, state in player.quests.items() if state in {"active", "ready"}]
         return min(active_ids) if active_ids else None
+
+    def _quest_text(self, quest_def: Dict[str, object]) -> str:
+        text = quest_def.get("text") or quest_def.get("description") or quest_def.get("name") or ""
+        return str(text).strip()
 
     def _aggregate_chest_counts(self) -> Dict[int, int]:
         counts: Dict[int, int] = {}
@@ -190,8 +217,12 @@ class GameServer:
     def _snapshot_changes(self, session: Session) -> List[Dict[str, object]]:
         if not session.player or session.player_id is None:
             return []
-        quest_id, quest_state = self._primary_quest(session.player)
         changes: List[Dict[str, object]] = []
+        quest_id, quest_state = self._primary_quest(session.player)
+        for qid in sorted(session.player.quests):
+            if qid == quest_id:
+                continue
+            changes.append(delta_proto.op_quest_set(session.player_id, qid, session.player.quests[qid]))
         if quest_id is not None:
             changes.append(delta_proto.op_quest_set(session.player_id, quest_id, quest_state))
         changes.append(delta_proto.op_dog_pos(self.dog_pos[0], self.dog_pos[1]))
@@ -281,10 +312,11 @@ class GameServer:
             changes: List[Dict[str, object]] = []
             self.dog_tick += 1
             if self.dog_tick % DOG_MOVE_INTERVAL == 0:
-                dx, dy = random.choice(((0, -1), (0, 1), (-1, 0), (1, 0)))
+                # Include both X and Y directions so random movement is unconstrained.
+                dx, dy = random.choice(DOG_DIRECTIONS)
                 nx = self.dog_pos[0] + dx
                 ny = self.dog_pos[1] + dy
-                if not world_logic.is_blocked(self.world, nx, ny, self.players):
+                if not world_logic.is_blocked(self.world, nx, ny, self.players) and not self._is_npc_blocked(nx, ny):
                     self.dog_pos = (nx, ny)
                     changes.append(delta_proto.op_dog_pos(nx, ny))
             for gx, gy, tile_id in world_logic.advance_growth(self.world):
@@ -427,7 +459,7 @@ class GameServer:
                         if load_player_record(PLAYER_STORE_PATH, name):
                             await self._send_delta(session, [delta_proto.op_chat("SERVER", "Character already exists")])
                             continue
-                        x, y = world_logic.find_spawn(self.world, self.players)
+                        x, y = self._find_spawn()
                         session.player = PlayerState(name=name, color=color, x=x, y=y)
                         if self.start_quest_id:
                             session.player.quests = {self.start_quest_id: "available"}
@@ -465,7 +497,10 @@ class GameServer:
                         continue
                     player = session.player
                     nx, ny = player.x + dx, player.y + dy
-                    if not world_logic.is_blocked(self.world, nx, ny, self.players, ignore=player):
+                    if (
+                        not world_logic.is_blocked(self.world, nx, ny, self.players, ignore=player)
+                        and not self._is_npc_blocked(nx, ny)
+                    ):
                         player.x, player.y = nx, ny
                         await self._broadcast_delta([delta_proto.op_player_pos(session.player_id, nx, ny)])
 
@@ -576,6 +611,11 @@ class GameServer:
                     changes: List[Dict[str, object]] = []
                     if npc:
                         message = str(npc.get("message", "")).strip()
+                        npc_id = int(npc.get("id", 0))
+                        if npc_id == 8000 and quests_logic.get_quest_state(player, 9001) == "done":
+                            message = "Great work! You should go talk to NPC2 on the other side."
+                        if npc_id == 8001 and quests_logic.get_quest_state(player, 9002) == "done":
+                            message = "Well done! You have completed the game."
                         if message:
                             npc_name = str(npc.get("name", "NPC")).strip() or "NPC"
                             await self._send_delta(session, [delta_proto.op_chat(npc_name, message)])
@@ -590,10 +630,16 @@ class GameServer:
                             if not self._is_quest_unlocked(player, quest_id):
                                 continue
                             quest_def = self.definitions.quests[quest_id]
+                            quest_text = self._quest_text(quest_def)
                             state = quests_logic.get_quest_state(player, quest_id)
                             if state == "available":
                                 quests_logic.set_quest_state(player, quest_id, "active")
                                 changes.append(delta_proto.op_quest_set(session.player_id, quest_id, "active"))
+                                if quest_text:
+                                    await self._send_delta(
+                                        session,
+                                        [delta_proto.op_chat("SERVER", f"Quest accepted: {quest_text}")],
+                                    )
                                 chest_counts = self._aggregate_chest_counts()
                                 if quests_logic.maybe_set_quest_ready(player, quest_id, quest_def, chest_counts):
                                     changes.append(
@@ -621,6 +667,11 @@ class GameServer:
                                 chest_counts = self._aggregate_chest_counts()
                                 quest_result = quests_logic.complete_quest(player, quest_id, quest_def, chest_counts)
                                 if quest_result.changed:
+                                    if quest_text:
+                                        await self._send_delta(
+                                            session,
+                                            [delta_proto.op_chat("SERVER", f"Quest completed: {quest_text}")],
+                                        )
                                     print(f"[EVENT] {player.name} completed quest {quest_id}")
                                     changes.append(
                                         delta_proto.op_quest_set(
@@ -642,22 +693,16 @@ class GameServer:
                                             )
                                     next_id = int(quest_def.get("next_quest_id", 0) or 0)
                                     if next_id and next_id in self.definitions.quests:
-                                        quests_logic.set_quest_state(player, next_id, "active")
-                                        changes.append(delta_proto.op_quest_set(session.player_id, next_id, "active"))
-                                        next_def = self.definitions.quests[next_id]
-                                        chest_counts = self._aggregate_chest_counts()
-                                        if quests_logic.maybe_set_quest_ready(player, next_id, next_def, chest_counts):
-                                            changes.append(
-                                                delta_proto.op_quest_set(
-                                                    session.player_id,
-                                                    next_id,
-                                                    quests_logic.get_quest_state(player, next_id),
-                                                )
-                                            )
-                                    else:
+                                        quests_logic.set_quest_state(player, next_id, "available")
                                         changes.append(
-                                            delta_proto.op_chat("SERVER", "You have completed the demo!")
+                                            delta_proto.op_quest_set(session.player_id, next_id, "available")
                                         )
+                                        next_text = self._quest_text(self.definitions.quests[next_id])
+                                        if next_text:
+                                            await self._send_delta(
+                                                session,
+                                                [delta_proto.op_chat("SERVER", f"New quest: {next_text}")],
+                                            )
                                 break
                     if changes:
                         await self._broadcast_delta(changes)

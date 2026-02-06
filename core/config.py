@@ -80,7 +80,7 @@ TILES = {
     5000: {
         "name": "chest",
         "category": "container",
-        "walkable": True,
+        "walkable": False,
         "render": {"ascii": "C"},
     },
 }

@@ -35,6 +35,7 @@ class ClientState:
     quest_defs: Dict[int, Dict[str, object]] = field(default_factory=dict)
     item_defs: Dict[int, Dict[str, object]] = field(default_factory=dict)
     primary_quest_id: Optional[int] = None
+    quest_states: Dict[int, str] = field(default_factory=dict)
     inventory: Dict[int, int] = field(default_factory=dict)
     chest_pos: Optional[Tuple[int, int]] = None
     chest_inventory: Dict[int, int] = field(default_factory=dict)

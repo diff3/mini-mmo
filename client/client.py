@@ -21,6 +21,7 @@ PLAYER_CFG = CONFIG["PLAYER"]
 UI_CFG = CONFIG["UI"]
 ACTIONS_CFG = CONFIG["ACTIONS"]
 ACTION_IDS = CONFIG["ACTION_IDS"]
+NPC_SYMBOLS = CONFIG["WORLD"]["npc_symbols"]
 
 ALLOWED_COLORS = set(PLAYER_CFG["colors"])
 DEFAULT_COLOR = PLAYER_CFG["default_color"]
@@ -230,6 +231,7 @@ async def curses_loop(
                 quest_defs=dict(state.quest_defs),
                 item_defs=dict(state.item_defs),
                 primary_quest_id=state.primary_quest_id,
+                quest_states=dict(state.quest_states),
                 inventory=dict(state.inventory),
                 chest_pos=state.chest_pos,
                 chest_inventory=dict(state.chest_inventory),
@@ -282,12 +284,29 @@ async def curses_loop(
                 chest_items.append((item_id, str(name), count))
             player_items.sort(key=lambda entry: entry[0])
             chest_items.sort(key=lambda entry: entry[0])
-        npc_positions: List[Tuple[int, int]] = []
+        npc_markers: List[Tuple[int, int, str]] = []
+        quest_states = snapshot.quest_states
+        priority = {"ready": 0, "available": 1, "active": 2, "done": 3}
         for npc in snapshot.npc_defs.values():
             try:
-                npc_positions.append((int(npc.get("x", -1)), int(npc.get("y", -1))))
+                nx = int(npc.get("x", -1))
+                ny = int(npc.get("y", -1))
             except (TypeError, ValueError):
                 continue
+            quests_list = npc.get("quests")
+            if not isinstance(quests_list, list):
+                quest_id = int(npc.get("quest", 0))
+                quests_list = [quest_id] if quest_id else []
+            best_state = None
+            for quest_id in quests_list:
+                qid = int(quest_id)
+                quest_state = quest_states.get(qid)
+                if not quest_state:
+                    continue
+                if best_state is None or priority.get(quest_state, 99) < priority.get(best_state, 99):
+                    best_state = quest_state
+            symbol_state = best_state or "done"
+            npc_markers.append((nx, ny, NPC_SYMBOLS.get(symbol_state, "N")))
         quest_id = snapshot.primary_quest_id
         if quest_id is None and snapshot.quest_defs:
             quest_id = min(snapshot.quest_defs)
@@ -381,7 +400,7 @@ async def curses_loop(
             map_grid=snapshot.map_grid,
             map_width=map_width,
             players=snapshot.players,
-            npc_positions=npc_positions,
+            npc_markers=npc_markers,
             dog_pos=snapshot.dog_pos,
             local_name=snapshot.local_name,
             quest_status=snapshot.quest_status,

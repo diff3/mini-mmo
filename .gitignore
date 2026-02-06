@@ -67,3 +67,8 @@ data/tmp/
 # Curses / terminal artifacts
 # =========================
 core.*
+
+
+dist/
+build/
+*.spec

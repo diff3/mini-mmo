@@ -2,36 +2,29 @@
   "quests": [
     {
       "id": 9000,
-      "text": "Could you chop some wood for me?",
+      "text": "Chop 1 wood.",
       "requirements": {
         "inventory": {
-          "5200": 2
+          "5200": 1
         }
       },
       "next_quest_id": 9001
     },
     {
       "id": 9001,
-      "text": "Great! Now we need a bridge to cross the river.",
+      "text": "Build a bridge.",
       "requirements": {
         "action": "build_bridge"
-      },
-      "next_quest_id": 9002
+      }
     },
     {
       "id": 9002,
-      "text": "Can you grow some wheat and put it in the chest?",
+      "text": "Grow wheat and place 2x wheat into the chest.",
       "requirements": {
         "chest": {
           "5100": 2
         }
-      },
-      "next_quest_id": 9003
-    },
-    {
-      "id": 9003,
-      "text": "Great job! That's everything I needed.",
-      "requirements": {}
+      }
     }
   ]
 }

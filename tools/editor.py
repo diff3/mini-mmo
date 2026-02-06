@@ -337,11 +337,13 @@ def _render(
     info_lines: List[str],
     prompt_line: str,
 ) -> None:
+    npc_markers = [(x, y, "N") for x, y in npc_positions]
     view_state = ViewState(
         map_grid=map_grid,
         map_width=map_width,
         players={},
-        npc_positions=npc_positions,
+        npc_markers=npc_markers,
+        dog_pos=None,
         local_name="",
         quest_status="available",
         status_line="EDITOR",

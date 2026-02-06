@@ -17,7 +17,7 @@ from core.state import PlayerState
 from core.world import GROWING_TILE_ID, SAPLING_TILE_ID
 from server import delta as delta_proto
 from server.definitions import load_definitions
-from server.persistence import coerce_inventory, coerce_quests, load_player_record, save_player_record
+from server.persistence import coerce_actions, coerce_inventory, coerce_quests, load_player_record, save_player_record
 
 NEWLINE = "\n"
 TIMING_CFG = CONFIG["TIMING"]
@@ -58,6 +58,8 @@ class GameServer:
         self.port = port
         PLAYER_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.definitions = load_definitions(WORLD_DEF_PATH, NPC_DEF_PATH, QUEST_DEF_PATH, ITEM_DEF_PATH)
+        self.quest_prev = self._build_quest_prev_map()
+        self.start_quest_id = self._find_start_quest_id()
         self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
         # Register pre-placed growables so they advance under the same heartbeat timing.
         crop_growth = int(TIMING_CFG["crop_growth_heartbeats"])
@@ -88,6 +90,57 @@ class GameServer:
             return int(npc.get("x", 0)), int(npc.get("y", 0))
         return 0, 0
 
+    def _build_quest_prev_map(self) -> Dict[int, int]:
+        prev_map: Dict[int, int] = {}
+        for quest_id, quest in self.definitions.quests.items():
+            next_id = int(quest.get("next_quest_id", 0) or 0)
+            if next_id:
+                prev_map[next_id] = quest_id
+        return prev_map
+
+    def _find_start_quest_id(self) -> Optional[int]:
+        quest_ids = set(self.definitions.quests)
+        chained = set(self.quest_prev)
+        roots = sorted(quest_ids - chained)
+        return roots[0] if roots else None
+
+    def _primary_quest(self, player: PlayerState) -> tuple[Optional[int], str]:
+        for state in ("active", "ready", "available"):
+            candidates = [qid for qid, qstate in player.quests.items() if qstate == state]
+            if candidates:
+                quest_id = min(candidates)
+                return quest_id, quests_logic.get_quest_state(player, quest_id)
+        return None, "available"
+
+    def _active_quest_id(self, player: PlayerState) -> Optional[int]:
+        active_ids = [qid for qid, state in player.quests.items() if state in {"active", "ready"}]
+        return min(active_ids) if active_ids else None
+
+    def _aggregate_chest_counts(self) -> Dict[int, int]:
+        counts: Dict[int, int] = {}
+        for chest in self.chests.values():
+            for item_id, amount in chest.items():
+                counts[item_id] = counts.get(item_id, 0) + int(amount)
+        return counts
+
+    def _is_quest_unlocked(self, player: PlayerState, quest_id: int) -> bool:
+        prev_id = self.quest_prev.get(quest_id)
+        if not prev_id:
+            return True
+        return quests_logic.get_quest_state(player, prev_id) == "done"
+
+    def _adjacent_npc(self, player: PlayerState) -> Optional[Dict[str, object]]:
+        for npc_id in sorted(self.definitions.npcs):
+            npc = self.definitions.npcs[npc_id]
+            try:
+                nx = int(npc.get("x", -1))
+                ny = int(npc.get("y", -1))
+            except (TypeError, ValueError):
+                continue
+            if abs(player.x - nx) + abs(player.y - ny) <= 1:
+                return npc
+        return None
+
     def _adjacent_chest_pos(self, player: PlayerState) -> Optional[tuple[int, int]]:
         return world_logic.adjacent_tile_pos(self.world, player.x, player.y, world_logic.CHEST_TILE_ID)
 
@@ -108,6 +161,7 @@ class GameServer:
             if not session.player or session.player_id is None:
                 continue
             player = session.player
+            _, quest_state = self._primary_quest(player)
             players_list.append(
                 {
                     "id": session.player_id,
@@ -117,10 +171,18 @@ class GameServer:
                     "color": player.color,
                     "busy": player.action_remaining > 0,
                     "inventory": dict(player.inventory),
-                    "quest": player.quests.get(quests_logic.QUEST_ID, "available"),
+                    "quest": quest_state,
                 }
             )
         return players_list
+
+    def _snapshot_changes(self, session: Session) -> List[Dict[str, object]]:
+        if not session.player or session.player_id is None:
+            return []
+        quest_id, quest_state = self._primary_quest(session.player)
+        if quest_id is None:
+            return []
+        return [delta_proto.op_quest_set(session.player_id, quest_id, quest_state)]
 
     async def _send_delta(self, session: Session, changes: List[Dict[str, object]]) -> None:
         if not changes:
@@ -188,6 +250,18 @@ class GameServer:
     async def _broadcast_chat(self, name: str, text: str) -> None:
         await self._broadcast_delta([delta_proto.op_chat(name, text)])
 
+    async def _interrupt_action(self, session: Session) -> None:
+        player = session.player
+        if not player or player.action_remaining <= 0:
+            return
+        # Cancel the action immediately when the player moves or presses escape.
+        player.action_remaining = 0
+        player.action = None
+        player.action_pos = None
+        await self._send_delta(session, [delta_proto.op_chat("SERVER", "Action interrupted.")])
+        if session.player_id is not None:
+            await self._broadcast_delta([delta_proto.op_player_busy(session.player_id, False)])
+
     async def _heartbeat_loop(self) -> None:
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
@@ -226,14 +300,24 @@ class GameServer:
                         print(f"[EVENT] {player.name} finished chopping tree")
                     else:
                         print(f"[EVENT] {player.name} finished action: {ACTION_DISPLAY.get(action, action)}")
-                    if result.quest_ready:
-                        print(f"[EVENT] {player.name} quest ready")
-                        if player_id is not None:
+                    player.actions_done[action] = player.actions_done.get(action, 0) + 1
+                    quest_id = self._active_quest_id(player)
+                    if quest_id and player_id is not None:
+                        quest_def = self.definitions.quests.get(quest_id, {})
+                        chest_counts = self._aggregate_chest_counts()
+                        if quests_logic.maybe_set_quest_ready(
+                            player,
+                            quest_id,
+                            quest_def,
+                            chest_counts,
+                            action_name=action,
+                        ):
+                            print(f"[EVENT] {player.name} quest ready")
                             changes.append(
                                 delta_proto.op_quest_set(
                                     player_id,
-                                    quests_logic.QUEST_ID,
-                                    quests_logic.get_quest_state(player),
+                                    quest_id,
+                                    quests_logic.get_quest_state(player, quest_id),
                                 )
                             )
                 if player_id is not None:
@@ -307,8 +391,13 @@ class GameServer:
                         session.player = PlayerState(name=name, color=saved_color, x=x, y=y)
                         inventory = coerce_inventory(record.get("inventory"))
                         quests = coerce_quests(record.get("quests"))
+                        actions_done = coerce_actions(record.get("actions"))
                         session.player.inventory = inventory
-                        session.player.quests = quests or {quests_logic.QUEST_ID: "available"}
+                        session.player.actions_done = actions_done
+                        if quests:
+                            session.player.quests = quests
+                        elif self.start_quest_id:
+                            session.player.quests = {self.start_quest_id: "available"}
                         print(f"[EVENT] player logged in: {name}")
                         print(f"[EVENT] player loaded at ({x},{y})")
                     else:
@@ -319,13 +408,14 @@ class GameServer:
                             continue
                         x, y = world_logic.find_spawn(self.world, self.players)
                         session.player = PlayerState(name=name, color=color, x=x, y=y)
-                        session.player.quests = {quests_logic.QUEST_ID: "available"}
+                        if self.start_quest_id:
+                            session.player.quests = {self.start_quest_id: "available"}
                         print(f"[EVENT] player created: {name}")
 
                     session.player_id = self._allocate_player_id()
                     await self._send_definitions(session)
-                    await self._send_snapshot(session)
-                    quest_state = session.player.quests.get(quests_logic.QUEST_ID, "available")
+                    await self._send_snapshot(session, self._snapshot_changes(session))
+                    _, quest_state = self._primary_quest(session.player)
                     await self._broadcast_delta(
                         [
                             delta_proto.op_player_join(
@@ -348,6 +438,8 @@ class GameServer:
                     dy = int(msg.get("dy", 0))
                     dx = max(-1, min(1, dx))
                     dy = max(-1, min(1, dy))
+                    if session.player.action_remaining > 0:
+                        await self._interrupt_action(session)
                     if dx == 0 and dy == 0:
                         continue
                     player = session.player
@@ -441,42 +533,126 @@ class GameServer:
                     else:
                         continue
                     changes.append(delta_proto.op_chest_set(chest_x, chest_y, dict(chest)))
+                    quest_id = self._active_quest_id(player)
+                    if quest_id:
+                        quest_def = self.definitions.quests.get(quest_id, {})
+                        chest_counts = self._aggregate_chest_counts()
+                        if quests_logic.maybe_set_quest_ready(player, quest_id, quest_def, chest_counts):
+                            changes.append(
+                                delta_proto.op_quest_set(
+                                    session.player_id,
+                                    quest_id,
+                                    quests_logic.get_quest_state(player, quest_id),
+                                )
+                            )
                     await self._broadcast_delta(changes)
 
                 elif mtype == "INTERACT":
                     if not session.player or session.player_id is None:
                         continue
                     player = session.player
+                    npc = self._adjacent_npc(player)
+                    changes: List[Dict[str, object]] = []
+                    if npc:
+                        message = str(npc.get("message", "")).strip()
+                        if message:
+                            npc_name = str(npc.get("name", "NPC")).strip() or "NPC"
+                            await self._send_delta(session, [delta_proto.op_chat(npc_name, message)])
+                        quests_list = npc.get("quests")
+                        if not isinstance(quests_list, list):
+                            quest_id = int(npc.get("quest", 0))
+                            quests_list = [quest_id] if quest_id else []
+                        for quest_id in quests_list:
+                            quest_id = int(quest_id)
+                            if quest_id <= 0 or quest_id not in self.definitions.quests:
+                                continue
+                            if not self._is_quest_unlocked(player, quest_id):
+                                continue
+                            quest_def = self.definitions.quests[quest_id]
+                            state = quests_logic.get_quest_state(player, quest_id)
+                            if state == "available":
+                                quests_logic.set_quest_state(player, quest_id, "active")
+                                changes.append(delta_proto.op_quest_set(session.player_id, quest_id, "active"))
+                                chest_counts = self._aggregate_chest_counts()
+                                if quests_logic.maybe_set_quest_ready(player, quest_id, quest_def, chest_counts):
+                                    changes.append(
+                                        delta_proto.op_quest_set(
+                                            session.player_id,
+                                            quest_id,
+                                            quests_logic.get_quest_state(player, quest_id),
+                                        )
+                                    )
+                                print(f"[EVENT] {player.name} accepted quest {quest_id}")
+                                break
+                            if state == "active":
+                                chest_counts = self._aggregate_chest_counts()
+                                if quests_logic.maybe_set_quest_ready(player, quest_id, quest_def, chest_counts):
+                                    changes.append(
+                                        delta_proto.op_quest_set(
+                                            session.player_id,
+                                            quest_id,
+                                            quests_logic.get_quest_state(player, quest_id),
+                                        )
+                                    )
+                                    print(f"[EVENT] {player.name} quest ready")
+                                break
+                            if state == "ready":
+                                chest_counts = self._aggregate_chest_counts()
+                                quest_result = quests_logic.complete_quest(player, quest_id, quest_def, chest_counts)
+                                if quest_result.changed:
+                                    print(f"[EVENT] {player.name} completed quest {quest_id}")
+                                    changes.append(
+                                        delta_proto.op_quest_set(
+                                            session.player_id,
+                                            quest_id,
+                                            quests_logic.get_quest_state(player, quest_id),
+                                        )
+                                    )
+                                    for delta in quest_result.item_deltas:
+                                        if delta.delta > 0:
+                                            print(f"[EVENT] {player.name} gained {delta.item} (total={delta.total})")
+                                            changes.append(
+                                                delta_proto.op_inv_add(session.player_id, delta.item, delta.delta)
+                                            )
+                                        else:
+                                            print(f"[EVENT] {player.name} consumed {delta.item} (total={delta.total})")
+                                            changes.append(
+                                                delta_proto.op_inv_del(session.player_id, delta.item, -delta.delta)
+                                            )
+                                    next_id = int(quest_def.get("next_quest_id", 0) or 0)
+                                    if next_id and next_id in self.definitions.quests:
+                                        quests_logic.set_quest_state(player, next_id, "active")
+                                        changes.append(delta_proto.op_quest_set(session.player_id, next_id, "active"))
+                                        next_def = self.definitions.quests[next_id]
+                                        chest_counts = self._aggregate_chest_counts()
+                                        if quests_logic.maybe_set_quest_ready(player, next_id, next_def, chest_counts):
+                                            changes.append(
+                                                delta_proto.op_quest_set(
+                                                    session.player_id,
+                                                    next_id,
+                                                    quests_logic.get_quest_state(player, next_id),
+                                                )
+                                            )
+                                    else:
+                                        changes.append(
+                                            delta_proto.op_chat("SERVER", "You have completed the demo!")
+                                        )
+                                break
+                    if changes:
+                        await self._broadcast_delta(changes)
                     chest_pos = self._adjacent_chest_pos(player)
                     if chest_pos:
                         chest = self.chests.setdefault(chest_pos, {})
                         cx, cy = chest_pos
                         await self._send_delta(session, [delta_proto.op_chest_open(cx, cy, dict(chest))])
+                    if not npc:
                         continue
-                    if not world_logic.is_adjacent_to_quest(self.world, player.x, player.y):
-                        continue
-                    quest_result = quests_logic.apply_quest_interaction(player)
-                    if quest_result.changed:
-                        state = quests_logic.get_quest_state(player)
-                        if state == "active":
-                            print(f"[EVENT] {player.name} accepted quest")
-                        elif state == "done":
-                            print(f"[EVENT] {player.name} completed quest")
-                        changes = [delta_proto.op_quest_set(session.player_id, quests_logic.QUEST_ID, state)]
-                        for delta in quest_result.item_deltas:
-                            if delta.delta > 0:
-                                print(f"[EVENT] {player.name} gained {delta.item} (total={delta.total})")
-                                changes.append(delta_proto.op_inv_add(session.player_id, delta.item, delta.delta))
-                            else:
-                                print(f"[EVENT] {player.name} consumed {delta.item} (total={delta.total})")
-                                changes.append(delta_proto.op_inv_del(session.player_id, delta.item, -delta.delta))
-                        await self._broadcast_delta(changes)
 
                 elif mtype == "RESYNC":
                     if session.player:
                         # Resync replays static definitions plus a full snapshot.
                         await self._send_definitions(session)
-                        await self._send_snapshot(session)
+                        await self._send_snapshot(session, self._snapshot_changes(session))
 
         finally:
             await self._drop_session(writer)

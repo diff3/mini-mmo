@@ -292,7 +292,8 @@ async def curses_loop(
             quest_id = min(snapshot.quest_defs)
         quest_desc = ""
         if quest_id is not None:
-            quest_desc = str(snapshot.quest_defs.get(quest_id, {}).get("description", ""))
+            quest_def = snapshot.quest_defs.get(quest_id, {})
+            quest_desc = str(quest_def.get("text") or quest_def.get("description") or "")
 
         if chest_open:
             left_width = max(1, info_width // 2)
@@ -392,6 +393,7 @@ async def curses_loop(
         if key == -1:
             await asyncio.sleep(0.02)
             continue
+        shift_enter = key == getattr(curses, "KEY_SENTER", -1)
         if key == curses.KEY_ENTER:
             key = 10
         if key == curses.KEY_BACKSPACE:
@@ -416,6 +418,9 @@ async def curses_loop(
                 continue
             if inventory_open:
                 inventory_open = False
+                continue
+            if local_player and local_player.busy and snapshot.logged_in:
+                await send_json(writer, {"type": "MOVE", "dx": 0, "dy": 0})
                 continue
             return
 
@@ -466,6 +471,7 @@ async def curses_loop(
                     source = "chest"
                 if items and 0 <= index < len(items):
                     item_id, _, count = items[index]
+                    move_count = count if shift_enter else 1
                     await send_json(
                         writer,
                         {
@@ -473,7 +479,7 @@ async def curses_loop(
                             "x": chest_pos[0],
                             "y": chest_pos[1],
                             "item": item_id,
-                            "n": count,
+                            "n": move_count,
                             "from": source,
                         },
                     )

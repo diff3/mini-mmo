@@ -2,10 +2,25 @@
   "npcs": [
     {
       "id": 8000,
-      "name": "farmer",
+      "name": "start_guide",
       "x": 2,
       "y": 2,
-      "quest": 9000
+      "message": "Hey! Come talk to me. Press E.",
+      "quests": [
+        9000,
+        9001
+      ]
+    },
+    {
+      "id": 8001,
+      "name": "river_guide",
+      "x": 23,
+      "y": 10,
+      "message": "Nice work getting here!",
+      "quests": [
+        9002,
+        9003
+      ]
     }
   ]
 }

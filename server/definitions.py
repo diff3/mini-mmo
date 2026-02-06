@@ -10,6 +10,7 @@ from typing import Dict, List
 from core.config import CONFIG
 
 TILES = CONFIG["TILES"]
+ACTIONS = CONFIG["ACTIONS"]["order"]
 
 
 @dataclass(frozen=True)
@@ -84,14 +85,35 @@ def _validate_refs(
         y = int(npc.get("y", -1))
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError(f"NPC position out of bounds ({x},{y})")
-        quest_id = int(npc.get("quest", 0))
-        if quest_id not in quests:
-            raise ValueError(f"NPC references missing quest {quest_id}")
+        quests_list = npc.get("quests")
+        if not isinstance(quests_list, list):
+            quest_id = int(npc.get("quest", 0))
+            quests_list = [quest_id] if quest_id else []
+        for quest_id in quests_list:
+            qid = int(quest_id)
+            if qid and qid not in quests:
+                raise ValueError(f"NPC references missing quest {qid}")
     for quest in quests.values():
         req = quest.get("requirements") if isinstance(quest.get("requirements"), dict) else {}
-        item_id = int(req.get("item", 0)) if req else 0
-        if item_id and item_id not in items:
-            raise ValueError(f"Quest references missing item {item_id}")
+        inventory_req = req.get("inventory")
+        chest_req = req.get("chest")
+        if not isinstance(inventory_req, dict) and "item" in req:
+            item_id = int(req.get("item", 0))
+            amount = int(req.get("amount", 0))
+            inventory_req = {item_id: amount} if item_id and amount else {}
+        for req_map in (inventory_req, chest_req):
+            if not isinstance(req_map, dict):
+                continue
+            for item_id in req_map:
+                iid = int(item_id)
+                if iid and iid not in items:
+                    raise ValueError(f"Quest references missing item {iid}")
+        action_req = req.get("action")
+        if isinstance(action_req, str) and action_req not in ACTIONS:
+            raise ValueError(f"Quest references unknown action {action_req}")
+        next_id = int(quest.get("next_quest_id", 0) or 0)
+        if next_id and next_id not in quests:
+            raise ValueError(f"Quest references missing next_quest_id {next_id}")
 
 
 def load_definitions(

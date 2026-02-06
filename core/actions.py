@@ -8,7 +8,6 @@ from typing import Dict, List, Optional, Tuple
 
 from core.config import CONFIG
 from core.player import add_item, has_item, remove_item
-from core.quests import maybe_set_quest_ready
 from core.state import ItemDelta, PlayerState, WorldState
 from core.world import (
     GROUND_TILE_ID,
@@ -297,7 +296,6 @@ def _complete_harvest(world: WorldState, player: PlayerState, result: ActionComp
         new_total = add_item(player, WHEAT_ITEM_ID, 1)
         if new_total is not None:
             result.item_deltas.append(ItemDelta(item=WHEAT_ITEM_ID, delta=1, total=new_total))
-        result.quest_ready = maybe_set_quest_ready(player)
         result.changed = True
 
 

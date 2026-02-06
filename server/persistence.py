@@ -66,6 +66,23 @@ def coerce_quests(raw: object) -> Dict[int, str]:
     return quests
 
 
+def coerce_actions(raw: object) -> Dict[str, int]:
+    if not isinstance(raw, dict):
+        return {}
+    actions: Dict[str, int] = {}
+    for key, value in raw.items():
+        name = str(key).strip()
+        if not name:
+            continue
+        try:
+            count = int(value)
+        except (TypeError, ValueError):
+            count = 0
+        if count > 0:
+            actions[name] = count
+    return actions
+
+
 def save_player_record(path: Path, player: PlayerState) -> None:
     # Persist with string keys to keep JSON portable and stable across reloads.
     store = load_player_store(path)
@@ -75,5 +92,6 @@ def save_player_record(path: Path, player: PlayerState) -> None:
         "y": player.y,
         "inventory": {str(item_id): count for item_id, count in player.inventory.items()},
         "quests": {str(quest_id): state for quest_id, state in player.quests.items()},
+        "actions": dict(player.actions_done),
     }
     write_player_store(path, store)

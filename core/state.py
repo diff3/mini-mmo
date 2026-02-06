@@ -24,6 +24,7 @@ class PlayerState:
     action_pos: Optional[Tuple[int, int]] = None
     inventory: Dict[int, int] = field(default_factory=dict)
     quests: Dict[int, str] = field(default_factory=dict)
+    actions_done: Dict[str, int] = field(default_factory=dict)
 
 
 @dataclass

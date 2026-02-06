@@ -38,3 +38,4 @@ class ClientState:
     inventory: Dict[int, int] = field(default_factory=dict)
     chest_pos: Optional[Tuple[int, int]] = None
     chest_inventory: Dict[int, int] = field(default_factory=dict)
+    dog_pos: Optional[Tuple[int, int]] = None

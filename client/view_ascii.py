@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import curses
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from core.config import CONFIG
 from client.state import PlayerInfo
@@ -27,6 +27,7 @@ class ViewState:
     map_width: int
     players: Dict[int, PlayerInfo]
     npc_positions: List[Tuple[int, int]]
+    dog_pos: Optional[Tuple[int, int]]
     local_name: str
     quest_status: str
     status_line: str
@@ -131,6 +132,10 @@ class AsciiView:
                 attr = curses.color_pair(pair) if pair else 0
                 ch = PLAYER_SYMBOLS["busy"] if player.busy else PLAYER_SYMBOLS["idle"]
                 _safe_addch(self.stdscr, player.y, player.x, ch, attr)
+        if view_state.dog_pos:
+            dx, dy = view_state.dog_pos
+            if 0 <= dy < map_height and 0 <= dx < map_width:
+                _safe_addch(self.stdscr, dy, dx, "h")
 
         if info_width > 0:
             _safe_addstr(self.stdscr, 0, info_x, " " * info_width)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -31,6 +32,7 @@ ACTION_DISPLAY = UI_CFG["menu_labels"]
 ACTION_NAMES = CONFIG["ACTION_NAMES"]
 
 HEARTBEAT_INTERVAL = float(TIMING_CFG["heartbeat_interval_s"])
+DOG_MOVE_INTERVAL = 5
 
 PLAYER_STORE_PATH = Path("data/players.json")
 WORLD_DEF_PATH = Path("data/world.json")
@@ -60,7 +62,10 @@ class GameServer:
         self.definitions = load_definitions(WORLD_DEF_PATH, NPC_DEF_PATH, QUEST_DEF_PATH, ITEM_DEF_PATH)
         self.quest_prev = self._build_quest_prev_map()
         self.start_quest_id = self._find_start_quest_id()
+        self.sessions: Dict[asyncio.StreamWriter, Session] = {}
         self.world = world_logic.build_world_from_map(self._copy_world_tiles(), self._quest_pos_from_defs())
+        self.dog_pos = self._find_dog_spawn()
+        self.dog_tick = 0
         # Register pre-placed growables so they advance under the same heartbeat timing.
         crop_growth = int(TIMING_CFG["crop_growth_heartbeats"])
         tree_growth = int(TIMING_CFG.get("tree_growth_heartbeats", 0))
@@ -70,7 +75,6 @@ class GameServer:
                     self.world.growing_crops[(x, y)] = crop_growth
                 elif tile_id == SAPLING_TILE_ID and tree_growth > 0:
                     self.world.growing_trees[(x, y)] = tree_growth
-        self.sessions: Dict[asyncio.StreamWriter, Session] = {}
         self.next_player_id = 1
         self.chests: Dict[tuple[int, int], Dict[int, int]] = {}
 
@@ -88,6 +92,13 @@ class GameServer:
         for npc_id in sorted(self.definitions.npcs):
             npc = self.definitions.npcs[npc_id]
             return int(npc.get("x", 0)), int(npc.get("y", 0))
+        return 0, 0
+
+    def _find_dog_spawn(self) -> tuple[int, int]:
+        for y in range(self.world.height):
+            for x in range(self.world.width):
+                if not world_logic.is_blocked(self.world, x, y, self.players):
+                    return x, y
         return 0, 0
 
     def _build_quest_prev_map(self) -> Dict[int, int]:
@@ -180,9 +191,11 @@ class GameServer:
         if not session.player or session.player_id is None:
             return []
         quest_id, quest_state = self._primary_quest(session.player)
-        if quest_id is None:
-            return []
-        return [delta_proto.op_quest_set(session.player_id, quest_id, quest_state)]
+        changes: List[Dict[str, object]] = []
+        if quest_id is not None:
+            changes.append(delta_proto.op_quest_set(session.player_id, quest_id, quest_state))
+        changes.append(delta_proto.op_dog_pos(self.dog_pos[0], self.dog_pos[1]))
+        return changes
 
     async def _send_delta(self, session: Session, changes: List[Dict[str, object]]) -> None:
         if not changes:
@@ -266,6 +279,14 @@ class GameServer:
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
             changes: List[Dict[str, object]] = []
+            self.dog_tick += 1
+            if self.dog_tick % DOG_MOVE_INTERVAL == 0:
+                dx, dy = random.choice(((0, -1), (0, 1), (-1, 0), (1, 0)))
+                nx = self.dog_pos[0] + dx
+                ny = self.dog_pos[1] + dy
+                if not world_logic.is_blocked(self.world, nx, ny, self.players):
+                    self.dog_pos = (nx, ny)
+                    changes.append(delta_proto.op_dog_pos(nx, ny))
             for gx, gy, tile_id in world_logic.advance_growth(self.world):
                 changes.append(delta_proto.op_tile_set(gx, gy, tile_id))
             for session in list(self.sessions.values()):

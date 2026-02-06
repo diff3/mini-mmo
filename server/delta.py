@@ -94,6 +94,10 @@ def op_chest_set(x: int, y: int, items: Dict[int, int]) -> Dict[str, object]:
     return {"op": "CHEST_SET", "x": x, "y": y, "items": items}
 
 
+def op_dog_pos(x: int, y: int) -> Dict[str, object]:
+    return {"op": "DOG_POS", "x": x, "y": y}
+
+
 def build_delta(tick: int, changes: List[Dict[str, object]]) -> Dict[str, object]:
     return {"op": OP_DELTA, "tick": tick, "changes": changes}
 

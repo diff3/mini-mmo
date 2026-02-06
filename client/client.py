@@ -233,6 +233,7 @@ async def curses_loop(
                 inventory=dict(state.inventory),
                 chest_pos=state.chest_pos,
                 chest_inventory=dict(state.chest_inventory),
+                dog_pos=state.dog_pos,
             )
 
         status = "Connecting..."
@@ -381,6 +382,7 @@ async def curses_loop(
             map_width=map_width,
             players=snapshot.players,
             npc_positions=npc_positions,
+            dog_pos=snapshot.dog_pos,
             local_name=snapshot.local_name,
             quest_status=snapshot.quest_status,
             status_line=status,

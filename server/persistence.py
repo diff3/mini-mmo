@@ -1,4 +1,11 @@
-"""Server-side persistence for player records."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Load and save player records for the server.
+
+This module owns JSON persistence for player state snapshots.
+It does not implement gameplay rules or networking.
+It is used by the server to restore and save player data.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +17,12 @@ from core.state import PlayerState
 
 
 def load_player_store(path: Path) -> Dict[str, Dict[str, object]]:
+    """Load the raw player store from disk.
+
+    Inputs: path (Path).
+    Outputs: dict mapping player names to record dicts.
+    Side effects: reads from disk.
+    """
     if not path.exists():
         return {}
     try:
@@ -21,6 +34,12 @@ def load_player_store(path: Path) -> Dict[str, Dict[str, object]]:
 
 
 def write_player_store(path: Path, store: Dict[str, Dict[str, object]]) -> None:
+    """Write the player store to disk.
+
+    Inputs: path (Path), store (dict of player records).
+    Outputs: None.
+    Side effects: writes to disk.
+    """
     try:
         with path.open("w", encoding="utf-8") as handle:
             json.dump(store, handle)
@@ -29,11 +48,18 @@ def write_player_store(path: Path, store: Dict[str, Dict[str, object]]) -> None:
 
 
 def load_player_record(path: Path, name: str) -> Optional[Dict[str, object]]:
+    """Load a single player record by name.
+
+    Inputs: path (Path), name (str).
+    Outputs: record dict or None if missing/invalid.
+    Side effects: reads from disk.
+    """
     record = load_player_store(path).get(name)
     return record if isinstance(record, dict) else None
 
 
 def coerce_inventory(raw: object) -> Dict[int, int]:
+    """Normalize a raw inventory object into int->int mapping."""
     # Responsibility change: inventory keys are numeric IDs stored as strings in JSON.
     if not isinstance(raw, dict):
         return {}
@@ -53,6 +79,7 @@ def coerce_inventory(raw: object) -> Dict[int, int]:
 
 
 def coerce_quests(raw: object) -> Dict[int, str]:
+    """Normalize a raw quest mapping into int->state strings."""
     # Normalize quest IDs from JSON strings to ints for in-memory lookups.
     if not isinstance(raw, dict):
         return {}
@@ -67,6 +94,7 @@ def coerce_quests(raw: object) -> Dict[int, str]:
 
 
 def coerce_actions(raw: object) -> Dict[str, int]:
+    """Normalize a raw actions-done mapping into string->int counts."""
     if not isinstance(raw, dict):
         return {}
     actions: Dict[str, int] = {}
@@ -84,6 +112,12 @@ def coerce_actions(raw: object) -> Dict[str, int]:
 
 
 def save_player_record(path: Path, player: PlayerState) -> None:
+    """Persist a player's state to the store.
+
+    Inputs: path (Path), player (PlayerState).
+    Outputs: None.
+    Side effects: writes to disk.
+    """
     # Persist with string keys to keep JSON portable and stable across reloads.
     store = load_player_store(path)
     store[player.name] = {

@@ -1,4 +1,11 @@
-"""ASCII curses view implementation."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Render the client view using curses and ASCII symbols.
+
+This module owns the ASCII presentation layer for the client.
+It does not interpret game rules or handle networking.
+It consumes cached client state and renders it to the terminal.
+"""
 
 from __future__ import annotations
 
@@ -23,6 +30,11 @@ DEFAULT_TILE_CHAR = "?"
 
 @dataclass
 class ViewState:
+    """Render-ready snapshot of client state for the ASCII view.
+
+    This is a stateless data bundle created per frame.
+    It is owned by the caller and passed into AsciiView.render().
+    """
     map_grid: List[List[int]]
     map_width: int
     players: Dict[int, PlayerInfo]
@@ -36,6 +48,7 @@ class ViewState:
 
 
 def _safe_addstr(win: "curses._CursesWindow", y: int, x: int, text: str, attr: int = 0) -> None:
+    """Write a string to a curses window without raising bounds errors."""
     # Guard against curses bounds errors to keep rendering resilient on resize.
     height, width = win.getmaxyx()
     if y < 0 or x < 0 or y >= height or x >= width:
@@ -52,6 +65,7 @@ def _safe_addstr(win: "curses._CursesWindow", y: int, x: int, text: str, attr: i
 
 
 def _safe_addch(win: "curses._CursesWindow", y: int, x: int, ch: str, attr: int = 0) -> None:
+    """Write a single character to a curses window without raising errors."""
     # Guard against curses bounds errors to keep rendering resilient on resize.
     height, width = win.getmaxyx()
     if y < 0 or x < 0 or y >= height or x >= width:
@@ -63,6 +77,7 @@ def _safe_addch(win: "curses._CursesWindow", y: int, x: int, ch: str, attr: int 
 
 
 def _init_colors() -> Dict[str, int]:
+    """Initialize curses color pairs for configured player colors."""
     pairs: Dict[str, int] = {}
     if not curses.has_colors():
         return pairs
@@ -91,13 +106,29 @@ def _init_colors() -> Dict[str, int]:
 
 
 class AsciiView:
-    """ASCII renderer for the client."""
+    """ASCII renderer for the client.
+
+    This is a stateful view bound to a curses window.
+    It is created once per client run and reused for each frame.
+    """
 
     def __init__(self, stdscr: "curses._CursesWindow") -> None:
+        """Initialize the view with a curses window and color pairs.
+
+        Inputs: stdscr (curses window).
+        Outputs: None.
+        Side effects: initializes curses color state.
+        """
         self.stdscr = stdscr
         self.color_pairs = _init_colors()
 
     def render(self, view_state: ViewState) -> None:
+        """Render a single frame from the provided view state.
+
+        Inputs: view_state (ViewState snapshot).
+        Outputs: None.
+        Side effects: writes to the curses window.
+        """
         height, width = self.stdscr.getmaxyx()
         map_grid = view_state.map_grid
         # Use the provided map width but fall back to data-driven width for editor reuse.

@@ -1,4 +1,11 @@
-"""Static definition loading for the server."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Load and validate static definition files for the server.
+
+This module owns JSON loading and cross-file validation of definitions.
+It does not run networking or mutate game state.
+It supplies validated definitions to server orchestration at startup.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +22,11 @@ ACTIONS = CONFIG["ACTIONS"]["order"]
 
 @dataclass(frozen=True)
 class Definitions:
+    """Immutable container for loaded world/NPC/quest/item definitions.
+
+    This is stateless and created once during server startup.
+    It is passed to server subsystems for read-only lookups.
+    """
     world: Dict[str, object]
     npcs: Dict[int, Dict[str, object]]
     quests: Dict[int, Dict[str, object]]
@@ -22,6 +34,7 @@ class Definitions:
 
 
 def _load_json(path: Path) -> Dict[str, object]:
+    """Load a JSON object from disk and validate its top-level type."""
     with path.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
@@ -30,6 +43,7 @@ def _load_json(path: Path) -> Dict[str, object]:
 
 
 def _validate_world(world: Dict[str, object]) -> None:
+    """Validate world dimensions and tile IDs for consistency."""
     # Hard-fail early so the server never boots with an inconsistent map layout.
     width = int(world.get("width", 0))
     height = int(world.get("height", 0))
@@ -47,6 +61,7 @@ def _validate_world(world: Dict[str, object]) -> None:
 
 
 def _index_defs(raw: object, key: str) -> Dict[int, Dict[str, object]]:
+    """Index a definition list by numeric id for fast lookup."""
     # Index by numeric ID to support fast validation and lookup on the server.
     if not isinstance(raw, dict):
         raise ValueError(f"{key}.json must contain a JSON object")
@@ -70,6 +85,7 @@ def _validate_refs(
     quests: Dict[int, Dict[str, object]],
     items: Dict[int, Dict[str, object]],
 ) -> None:
+    """Validate cross-file references between world, NPCs, quests, and items."""
     # Enforce cross-file referential integrity before any clients connect.
     _validate_world(world)
     if not npcs:
@@ -122,6 +138,12 @@ def load_definitions(
     quests_path: Path,
     items_path: Path,
 ) -> Definitions:
+    """Load and validate all static definition files.
+
+    Inputs: world_path/npcs_path/quests_path/items_path (Path).
+    Outputs: Definitions containing validated data.
+    Side effects: reads JSON files from disk.
+    """
     world = _load_json(world_path)
     npcs = _index_defs(_load_json(npcs_path), "npcs")
     quests = _index_defs(_load_json(quests_path), "quests")

@@ -1,4 +1,11 @@
-"""Core configuration for game rules and numeric identifiers."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Define numeric IDs and data-driven configuration for core rules.
+
+This module owns static configuration data used by core, server, and client.
+It does not implement logic or mutate runtime state.
+It serves as the primary source of truth for IDs and rule constants.
+"""
 
 TILES = {
     1000: {

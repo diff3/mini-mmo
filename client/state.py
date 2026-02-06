@@ -1,4 +1,11 @@
-"""Client-side data structures for presentation."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Hold client-side state used for rendering and input feedback.
+
+This module owns data containers for the client cache only.
+It does not apply game rules or perform networking.
+It is consumed by the client UI and delta application layers.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +15,11 @@ from typing import Dict, List, Optional, Tuple
 
 @dataclass
 class PlayerInfo:
+    """Snapshot of a player's visible state for rendering.
+
+    This is a stateful record mirrored from server updates.
+    It is owned by ClientState and updated by delta application.
+    """
     player_id: int
     name: str
     x: int
@@ -20,6 +32,11 @@ class PlayerInfo:
 
 @dataclass
 class ClientState:
+    """Client-side cache of server state for rendering and UI logic.
+
+    This is stateful and long-lived for the client session lifecycle.
+    It is mutated by delta/snapshot application, not by game rules.
+    """
     # Cached client-side view of server state for rendering without mutation by game logic.
     map_grid: List[List[int]] = field(default_factory=list)
     players: Dict[int, PlayerInfo] = field(default_factory=dict)

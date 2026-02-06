@@ -1,4 +1,11 @@
-"""Client input mapping from keys to intents."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Translate raw key presses into input intents for the client.
+
+This module owns key-to-intent mapping used by the client UI.
+It does not execute gameplay logic or mutate authoritative state.
+It sits between input devices and higher-level intent handling.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +15,11 @@ from typing import Dict, Optional, Set
 
 @dataclass
 class InputIntent:
+    """Lightweight input intent with optional payload data.
+
+    This is a stateless data carrier used by client loops and tools.
+    Instances are created per keypress and discarded after handling.
+    """
     type: str
     payload: Optional[Dict[str, object]] = None
 
@@ -17,6 +29,12 @@ def map_key_to_intent(
     ui_key_sets: Dict[str, Set[int]],
     move_key_sets: Dict[str, Set[int]],
 ) -> Optional[InputIntent]:
+    """Map a keycode to a high-level intent object.
+
+    Inputs: key (int keycode), ui_key_sets/move_key_sets (bindings).
+    Outputs: InputIntent or None when no mapping is found.
+    Side effects: none.
+    """
     # Translate raw keys into intent objects to keep input bindings decoupled from game logic.
     if key in ui_key_sets["escape"]:
         return InputIntent(type="ESCAPE")

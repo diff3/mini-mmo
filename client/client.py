@@ -1,4 +1,11 @@
-"""Client networking and control flow."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Run the client-side networking loop and curses UI for the game.
+
+This module owns client orchestration, input handling, and rendering setup.
+It does not implement game rules or authoritative state changes.
+It sits in the client layer and consumes core definitions plus server deltas.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +47,7 @@ OP_DELTA = 3000
 
 
 def _expand_key(token: str) -> List[int]:
+    """Expand a key token into curses keycodes for input matching."""
     if token.upper() == "ESC":
         return [27]
     if token.startswith("KEY_"):
@@ -52,6 +60,7 @@ def _expand_key(token: str) -> List[int]:
 
 
 def _key_set(tokens: List[str]) -> set[int]:
+    """Build a normalized keycode set from configured token strings."""
     codes: set[int] = set()
     for token in tokens:
         codes.update(_expand_key(token))
@@ -63,18 +72,31 @@ UI_KEY_SETS = {name: _key_set([token]) for name, token in UI_KEYS.items()}
 
 
 async def send_json(writer: asyncio.StreamWriter, payload: Dict[str, object]) -> None:
+    """Send one JSON message to the server.
+
+    Inputs: writer (asyncio.StreamWriter), payload (dict to serialize).
+    Outputs: None.
+    Side effects: writes to the network stream.
+    """
     data = (json.dumps(payload) + NEWLINE).encode("utf-8")
     writer.write(data)
     await writer.drain()
 
 
 def append_chat(state: ClientState, msg: str, max_messages: int = 200) -> None:
+    """Append a chat line and trim to a bounded history.
+
+    Inputs: state (ClientState), msg (text), max_messages (history limit).
+    Outputs: None.
+    Side effects: mutates state.chat in place.
+    """
     state.chat.append(msg)
     if len(state.chat) > max_messages:
         state.chat[:] = state.chat[-max_messages:]
 
 
 def _index_defs(raw: object) -> Dict[int, Dict[str, object]]:
+    """Index a list of definition dicts by integer id for fast lookup."""
     if not isinstance(raw, list):
         return {}
     indexed: Dict[int, Dict[str, object]] = {}
@@ -92,6 +114,7 @@ def _index_defs(raw: object) -> Dict[int, Dict[str, object]]:
 
 
 def _coerce_world_def(payload: Dict[str, object]) -> Dict[str, object]:
+    """Normalize a world definition payload into width/height/tiles."""
     width = int(payload.get("width", 0))
     height = int(payload.get("height", 0))
     tiles = coerce_map_grid(payload.get("tiles"))
@@ -104,6 +127,12 @@ async def read_server(
     state: ClientState,
     lock: asyncio.Lock,
 ) -> None:
+    """Process server messages and update local state caches.
+
+    Inputs: reader/writer (asyncio streams), state (ClientState), lock (asyncio.Lock).
+    Outputs: None.
+    Side effects: mutates state, sends RESYNC requests on tick gaps.
+    """
     # Track last applied server tick to enforce strict ordering and detect gaps.
     last_tick: Optional[int] = None
     while True:
@@ -170,6 +199,12 @@ async def read_server(
 
 
 def build_menu_entries(menu_actions: List[str]) -> List[str]:
+    """Format action names into menu display lines.
+
+    Inputs: menu_actions (list of action identifiers).
+    Outputs: list of formatted strings.
+    Side effects: none.
+    """
     entries: List[str] = []
     for action in menu_actions:
         key = MENU_KEYS.get(action, "?")
@@ -179,6 +214,12 @@ def build_menu_entries(menu_actions: List[str]) -> List[str]:
 
 
 def build_prompt(input_mode: bool, chat_input: str) -> str:
+    """Build the status prompt line for the bottom UI bar.
+
+    Inputs: input_mode (bool), chat_input (current text).
+    Outputs: formatted prompt string.
+    Side effects: none.
+    """
     if input_mode:
         return "> " + chat_input
     return (
@@ -194,6 +235,12 @@ async def curses_loop(
     state: ClientState,
     lock: asyncio.Lock,
 ) -> None:
+    """Run the interactive curses UI loop.
+
+    Inputs: stdscr (curses window), writer (server stream), state (ClientState), lock (asyncio.Lock).
+    Outputs: None.
+    Side effects: reads keyboard input, updates UI state, sends network intents.
+    """
     stdscr.nodelay(True)
     stdscr.keypad(True)
     try:
@@ -556,6 +603,12 @@ async def run_client(
     color: str,
     login_mode: str,
 ) -> None:
+    """Connect to the server and run the client event loops.
+
+    Inputs: stdscr (curses window), host/port (server address), name/color/login_mode.
+    Outputs: None.
+    Side effects: opens network connection and drives async tasks.
+    """
     reader, writer = await asyncio.open_connection(host, port)
     state = ClientState(connected=True, local_name=name, local_color=color)
     lock = asyncio.Lock()
@@ -582,10 +635,22 @@ async def run_client(
 
 
 def curses_main(stdscr: "curses._CursesWindow", host: str, port: int, name: str, color: str, login_mode: str) -> None:
+    """Bridge curses wrapper callback into the async client runner.
+
+    Inputs: stdscr (curses window), host/port/name/color/login_mode.
+    Outputs: None.
+    Side effects: runs an asyncio event loop.
+    """
     asyncio.run(run_client(stdscr, host, port, name, color, login_mode))
 
 
 def prompt_name() -> str:
+    """Prompt for a non-empty player name.
+
+    Inputs: none.
+    Outputs: name string.
+    Side effects: reads from stdin.
+    """
     while True:
         name = input("Name: ").strip()
         if name:
@@ -593,12 +658,24 @@ def prompt_name() -> str:
 
 
 def prompt_color() -> str:
+    """Prompt for a player color with fallback to default.
+
+    Inputs: none.
+    Outputs: color string (validated or default).
+    Side effects: reads from stdin.
+    """
     choices = "/".join(PLAYER_CFG["colors"])
     color = input(f"Color ({choices}): ").strip().lower()
     return color if color in ALLOWED_COLORS else DEFAULT_COLOR
 
 
 def prompt_login_mode() -> str:
+    """Prompt for login vs create mode.
+
+    Inputs: none.
+    Outputs: \"login\" or \"create\".
+    Side effects: reads from stdin.
+    """
     while True:
         choice = input("Login to existing character or create new? (L/C): ").strip().lower()
         if choice in {"l", "login"}:
@@ -608,6 +685,12 @@ def prompt_login_mode() -> str:
 
 
 def main() -> None:
+    """Entry point for CLI parsing and curses startup.
+
+    Inputs: CLI args via sys.argv.
+    Outputs: None.
+    Side effects: reads stdin and starts curses UI.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7777)

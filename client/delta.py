@@ -1,4 +1,11 @@
-"""Client-side delta application for protocol updates."""
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Apply server snapshots and deltas to the client-side state cache.
+
+This module owns translation from protocol messages to cached render state.
+It does not implement game rules or make authoritative decisions.
+It sits in the client layer and interprets server updates for rendering.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +15,7 @@ from client.state import ClientState, PlayerInfo
 
 
 def coerce_inventory(raw: object) -> Dict[int, int]:
+    """Normalize a raw inventory payload into an item-count dictionary."""
     # Protocol change: inventory uses numeric item IDs.
     if not isinstance(raw, dict):
         return {}
@@ -27,6 +35,7 @@ def coerce_inventory(raw: object) -> Dict[int, int]:
 
 
 def coerce_map_grid(raw: object) -> List[List[int]]:
+    """Normalize a raw tile grid payload into an integer grid."""
     # Protocol change: map payload uses numeric tile IDs.
     if not isinstance(raw, list):
         return []
@@ -45,6 +54,7 @@ def coerce_map_grid(raw: object) -> List[List[int]]:
 
 
 def _apply_inventory_set(state: ClientState, player_id: int, items: Dict[int, int]) -> None:
+    """Replace a player's inventory cache with the provided items."""
     # Keep per-player cache and local HUD inventory in sync without extra lookups.
     if player_id in state.players:
         state.players[player_id].inventory = dict(items)
@@ -53,6 +63,7 @@ def _apply_inventory_set(state: ClientState, player_id: int, items: Dict[int, in
 
 
 def _apply_inventory_delta(state: ClientState, player_id: int, item_id: int, delta: int) -> None:
+    """Apply a single inventory delta to cached player and HUD inventories."""
     target = state.players.get(player_id)
     if target:
         new_amount = max(0, target.inventory.get(item_id, 0) + delta)
@@ -69,10 +80,17 @@ def _apply_inventory_delta(state: ClientState, player_id: int, item_id: int, del
 
 
 def _format_chat(sender: str, text: str) -> str:
+    """Format chat lines for display without embedding protocol details."""
     return f"* {text}" if sender == "SERVER" else f"{sender}: {text}"
 
 
 def apply_changes(state: ClientState, changes: List[Dict[str, object]]) -> List[str]:
+    """Apply ordered delta operations and return any chat lines to display.
+
+    Inputs: state (ClientState), changes (list of delta op dicts).
+    Outputs: list of formatted chat strings.
+    Side effects: mutates state in place.
+    """
     # Apply server-authoritative deltas to the client cache that drives rendering.
     chat_lines: List[str] = []
     for change in changes:
@@ -168,6 +186,12 @@ def apply_changes(state: ClientState, changes: List[Dict[str, object]]) -> List[
 
 
 def apply_snapshot(state: ClientState, payload: Dict[str, object]) -> List[str]:
+    """Apply a full snapshot and return any chat lines from trailing deltas.
+
+    Inputs: state (ClientState), payload (snapshot dict).
+    Outputs: list of formatted chat strings.
+    Side effects: replaces large portions of state in place.
+    """
     # Protocol change: SNAPSHOT replaces full-state messages.
     map_grid = coerce_map_grid(payload.get("map"))
     players_raw = payload.get("players")
@@ -208,6 +232,12 @@ def apply_snapshot(state: ClientState, payload: Dict[str, object]) -> List[str]:
 
 
 def apply_delta(state: ClientState, payload: Dict[str, object]) -> List[str]:
+    """Apply a delta message and return any chat lines from its changes.
+
+    Inputs: state (ClientState), payload (delta dict).
+    Outputs: list of formatted chat strings.
+    Side effects: mutates state in place.
+    """
     # Protocol change: DELTA applies ordered changes only.
     changes = payload.get("changes") if isinstance(payload.get("changes"), list) else []
     return apply_changes(state, changes)
